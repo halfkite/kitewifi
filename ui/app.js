@@ -690,9 +690,95 @@ function renderLogs(logs) {
 
 // ---------------- render ----------------
 
+// Only the hotspot config belongs in a Wi-Fi join code. Never send it to a QR service.
+const qrDialog = $('#qrDialog');
+const qrCanvas = $('#qrCanvas');
+let qrLast = '';
+
+function wifiPayload(ssid, password) {
+  if (!ssid?.trim() || new TextEncoder().encode(ssid).length > 32)
+    throw Error('请检查热点名称，长度上限为 32 字节。');
+  if (typeof password !== 'string' || password.length < 8 || password.length > 63)
+    throw Error('请先在网络配置中设置 8–63 位热点密码。');
+  if (/[\x00-\x1f\x7f-\x9f]/.test(ssid + password)) throw Error('热点信息包含控制字符。');
+  const escape = value => value.replace(/[\\;,":]/g, '\\$&');
+  return 'WIFI:T:WPA;S:' + escape(ssid) + ';P:' + escape(password) + ';;';
+}
+
+function refreshQr() {
+  if (!qrDialog.open) return;
+  const {ssid, password} = status?.config || {};
+  const active = status?.active;
+  $('#qrState').textContent = active ? '热点运行中' : '热点已关闭';
+  $('#qrState').className = 'badge ' + (active ? 'badge-ok' : 'badge-soft');
+  $('#qrSsid').textContent = ssid || '尚未设置名称';
+  try {
+    if (active && status.ssid && status.ssid !== ssid)
+      throw Error('当前热点名称与保存的配置不同，请先核对网络配置。');
+    const payload = wifiPayload(ssid, password);
+    if (payload !== qrLast) {
+      const Qr = window.qrcodegen?.QrCode;
+      if (!Qr) throw Error('本地二维码组件未加载，请重启应用。');
+      const code = Qr.encodeText(payload, Qr.Ecc.MEDIUM);
+      const scale = Math.floor(1024 / (code.size + 8));
+      const px = (code.size + 8) * scale;
+      qrCanvas.width = qrCanvas.height = px;
+      const ctx = qrCanvas.getContext('2d');
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(0, 0, px, px);
+      ctx.fillStyle = '#000';
+      for (let y = 0; y < code.size; y++) {
+        for (let x = 0; x < code.size; x++) {
+          if (code.getModule(x,y)) ctx.fillRect((x + 4) * scale, (y + 4) * scale, scale, scale);
+        }
+      }
+      qrLast = payload;
+    }
+    $('#qrHint').textContent = (active ? '用手机相机或 Wi-Fi 设置中的扫一扫连接。' : '开启热点后，其他设备即可扫码连接。') +
+      '\n二维码包含热点密码，请仅向可信的人展示。';
+  } catch (e) {
+    qrLast = '';
+    qrCanvas.width = 0;
+    $('#qrHint').textContent = e.message;
+  }
+  $('#qrPreview').hidden = !qrLast;
+  $('#qrSave').disabled = $('#qrZoom').disabled = !qrLast;
+}
+
+function zoomQr(large) {
+  qrDialog.classList.toggle('large', large);
+  $('#qrZoom').textContent = large ? '缩小' : '放大';
+  $('#qrZoom').setAttribute('aria-pressed', String(large));
+}
+$('#qrOpen').onclick = () => {
+  zoomQr(false);
+  qrDialog.showModal();
+  refreshQr();
+};
+$('#qrZoom').onclick = $('#qrPreview').onclick = () => zoomQr(!qrDialog.classList.contains('large'));
+$('#qrClose').onclick = () => qrDialog.close();
+qrDialog.onclose = () => {
+  qrCanvas.width = 0;
+  qrLast = '';
+};
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && qrDialog.open) qrDialog.close();
+});
+$('#qrSave').onclick = () => {
+  refreshQr();
+  if (!qrLast) return;
+  const link = document.createElement('a');
+  link.download = 'kitewifi.png';
+  link.href = qrCanvas.toDataURL('image/png');
+  link.click();
+};
+$('#aboutOpen').onclick = () => $('#aboutDialog').showModal();
+$('#aboutClose').onclick = () => $('#aboutDialog').close();
+
 function render(s) {
   if (!s) return;
   status = s;
+  refreshQr();
   const on = Boolean(s.active);
 
   el.statusDot.className = 'dot' + (busy ? ' pending' : on ? ' on' : '');
@@ -1480,7 +1566,7 @@ async function openDriverConfirm(drv) {
     $('#dcDesc').textContent = nic.name + ' · ' + nic.description;
     $('#dcCurVer').textContent = nic.driverVersion;
     $('#dcTargetVer').textContent = drv.version;
-    $('#dcSource').textContent = drv.sourceType === 'mirror' ? '镜像源' : 'Microsoft Catalog';
+    $('#dcSource').textContent = drv.sourceType === 'mirror' ? '镜像源' : '微软更新目录';
     $('#dcSize').textContent = (check.size / 1048576).toFixed(1) + ' MB';
     $('#dcMatch').dataset.tone = 'ok';
     const prior = driverHistory.some(h => h.device === nic.pnpDeviceId && h.targetVersion === drv.version && ['failed','offline','restored'].includes(h.status));

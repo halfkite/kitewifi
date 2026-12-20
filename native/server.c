@@ -1298,6 +1298,10 @@ static const unsigned char *res_lookup(const char *path, DWORD *len, const char 
         *len = res_index_html_len; *type = "text/html; charset=utf-8";
         return res_index_html;
     }
+    if (!strcmp(path, "/vendor/qrcodegen.js")) {
+        *len = res_qr_js_len; *type = "application/javascript; charset=utf-8";
+        return res_qr_js;
+    }
     if (!strcmp(path, "/app.js")) {
         *len = res_app_js_len; *type = "application/javascript; charset=utf-8";
         return res_app_js;

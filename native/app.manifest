@@ -3,7 +3,7 @@
   <assemblyIdentity
       type="win32"
       name="kitewifi.hotspot.console"
-      version="1.3.0.0"
+      version="1.3.1.0"
       processorArchitecture="amd64" />
 
   <description>kitewifi hotspot console</description>

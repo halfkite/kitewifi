@@ -6,13 +6,13 @@ const path=require('node:path');
 (async()=>{
   const browser=await chromium.launch({channel:'msedge',headless:true});
   try {
-    const page=await browser.newPage({viewport:{width:980,height:720}});
+    const page=await browser.newPage({viewport:{width:980,height:880},deviceScaleFactor:1.5});
     page.setDefaultTimeout(6000);
     const errors=[],requests=[];
     page.on('pageerror',e=>errors.push(e.message));
     const nics=['Wi-Fi','Ethernet'].map((name,i)=>({
-      name,description:'test adapter '+i,isPhysical:true,pnpDeviceId:'PCI\\MOCK'+i,
-      driverVersion:'1.0.0.0',infName:'oem'+i+'.inf',status:'Up',
+      name,description:i?'Ethernet Adapter':'Intel Wi-Fi 6E AX211',isPhysical:true,pnpDeviceId:'PCI\\MOCK'+i,
+      driverVersion:'24.60.0.3',infName:'oem'+i+'.inf',status:'Up',
     }));
     const targets=nics.map(n=>({...n,id:n.pnpDeviceId}));
     const calls=endpoint=>requests.filter(r=>r.file==='/api/'+endpoint);
@@ -22,7 +22,7 @@ const path=require('node:path');
       const request=route.request();
       let file=new URL(request.url()).pathname;
       if(file==='/') file='/index.html';
-      if(['/index.html','/app.js','/styles.css'].includes(file))
+      if(['/index.html','/app.js','/styles.css','/vendor/qrcodegen.js'].includes(file))
         return route.fulfill({path:path.resolve('ui'+file)});
       const body=JSON.parse(request.postData()||'{}');
       requests.push({file,body});
@@ -33,11 +33,11 @@ const path=require('node:path');
         case '/api/drivers/backups':
           data={backups:nics.map(n=>({...n,hasNetwork:true,nicName:n.name,id:n.name})),history:[]};break;
         case '/api/drivers/search':
-          data={drivers:[{version:'2.0.0.0',sourceType:'official',title:'test',relation:'newer'}]};break;
+          data={drivers:[{version:'24.80.0.2',sourceType:'official',title:'test',relation:'newer'}]};break;
         case '/api/drivers/prepare':
-          data={ticket:'checked',inf:'match.inf',size:12345,provider:'vendor',hardware:'PCI\\MOCK',up:true};break;
+          data={ticket:'checked',inf:'Netwtw6e.inf',size:35414807,provider:'Intel',hardware:'PCI\\VEN_8086&DEV_51F0',up:true};break;
         case '/api/drivers/install':
-          data={status:'offline',network:'portal',installedVersion:'2.0.0.0'};break;
+          data={status:'offline',network:'portal',installedVersion:'24.80.0.2'};break;
         case '/api/diagnose': {
           const nic=targets.find(n=>n.id===body.pnpDeviceId)||targets[0];
           data={...nic,targets,wifi:nic===targets[0],dhcp:true,score:35,level:'fail',verdict:'dhcp',
@@ -72,7 +72,10 @@ const path=require('node:path');
     await click('[data-drv-idx="0"]');
     await page.waitForSelector('#driverConfirmDialog[open]');
     assert.equal(calls('drivers/install').length,0);
-    assert.match(await page.textContent('#dcMatch'),/match\.inf/);
+    assert.match(await page.textContent('#dcMatch'),/Netwtw6e\.inf/);
+    if (process.argv.includes('--screenshots')) {
+      await page.locator('#driverConfirmDialog').screenshot({path:'docs/images/drivers.png'});
+    }
     await click('#driverConfirmForm [value=cancel]');
     assert.equal(calls('drivers/install').length,0);
     await click('[data-drv-idx="0"]');

@@ -1,44 +1,75 @@
-# kitewifi
+<p align="center"><img src="docs/images/kitewifi.svg" width="100%" alt="kitewifi · Windows 与 Android 热点管理"></p>
 
-极简轻量的跨平台热点控制台（**v1.3.0**），提供 **Windows 10/11 原生便携版与安装版**及 **Android 超低内存原生 APK**，采用统一的**现代极简工具风**界面（高对比净面卡片、等宽实时速率、浅色 / OLED 深色双主题），集成本机网卡检测、官方/镜像源驱动下载安装与回滚、全面网络诊断以及**未联网也能开启本地热点**。
+<h1 align="center">开启热点，让身边的设备扫码加入</h1>
 
-> kitewifi 原名 kwifi。Windows 延用原数据目录、凭据与计划任务，Android 保留原应用 ID。升级前请退出旧版。Android 若提示签名冲突，请先备份设置，卸载旧版会清除应用数据。
->
-> 完整版本变更请查看 [CHANGELOG.md](CHANGELOG.md)。
+<p align="center">
+  查看实时网速，按设备分配带宽。Windows 端还支持校园网自动登录、网络诊断和驱动恢复。
+</p>
 
-## 下载与快速开始
+<p align="center">
+  <a href="https://github.com/halfkite/kitewifi/releases/tag/v1.3.1"><img alt="版本 1.3.1" src="https://img.shields.io/badge/release-v1.3.1-079669"></a>
+  <a href="https://github.com/halfkite/kitewifi/actions/workflows/build.yml"><img alt="构建状态" src="https://github.com/halfkite/kitewifi/actions/workflows/build.yml/badge.svg?branch=main"></a>
+  <a href="LICENSE"><img alt="MIT 许可证" src="https://img.shields.io/badge/license-MIT-2563eb"></a>
+  <a href="CHANGELOG.md">更新日志</a>
+</p>
 
-前往 [GitHub Releases](https://github.com/halfkite/kitewifi/releases) 下载对应版本：
+## 下载 v1.3.1
 
-- **Windows 10 / 11（便携单文件版）**：下载 `kitewifi-1.3.0.exe`（单个可执行文件，网络工具使用系统自带的 Windows PowerShell 5.1 和 .NET Framework，放到任意目录双击运行）。
-- **Windows 10 / 11（标准安装版）**：下载 `kitewifi-setup-1.3.0.exe`，提供安装目录选择、桌面/开始菜单快捷方式、可选开机自启与标准 Windows 卸载入口。
-- **Android 8.0+**：下载 `kitewifi-1.3.0.apk` 安装使用（极简原生打包，体积约 67 KB）。
+| 平台 | 下载 | 适用场景 |
+| --- | --- | --- |
+| Windows 10 / 11 x64 | [便携版 EXE](https://github.com/halfkite/kitewifi/releases/download/v1.3.1/kitewifi-1.3.1.exe) | 单文件，双击运行 |
+| Windows 10 / 11 x64 | [安装向导 EXE](https://github.com/halfkite/kitewifi/releases/download/v1.3.1/kitewifi-setup-1.3.1.exe) | 选择安装位置，创建快捷方式，可设置开机自启 |
+| Android 8.0 及以上 | [Android APK](https://github.com/halfkite/kitewifi/releases/download/v1.3.1/kitewifi-1.3.1.apk) | 在手机上开启和管理热点 |
 
-## 核心特性
+[查看所有版本和 SHA-256 校验值](https://github.com/halfkite/kitewifi/releases) · [扫码连接](#扫码连接) · [校园网](#校园网自动登录) · [常见问题](#常见问题) · [源码构建](#从源码构建)
 
-### 1. Windows 端（现代极简控制台 · 网卡驱动管理 · 网络诊断）
-- **开 / 关 / 重启热点**：联网时优先使用 WinRT `NetworkOperatorTetheringManager`，自动配置名称、密码与频段（自动 / 2.4 GHz / 5 GHz）。
-- **未联网也能开启热点（默认开启）**：检测到无外网连接时，自动通过 WinRT `WiFiDirectAdvertisementPublisher` Legacy SoftAP 创建标准 WPA2 本地热点（不可用时回落承载网络），满足局域网传输与离线联机需求。
-- **本机网卡检测与驱动下载安装**：
-  - 自动检测所有物理/虚拟网卡硬件 ID（HWID）、当前驱动版本/日期、INF 包名、异常代码与无线能力；
-  - 从 Microsoft Update Catalog 官方源与自定义镜像源（支持 JSON 清单与 Catalog 反代）检索**最新版本与历史版本**驱动；
-  - 选择「下载并检查」后，仅下载和核对 CAB 或 ZIP。通过签名、硬件 ID、版本和系统兼容性检查的唯一 INF 才能进入确认页。切换前必须成功导出并校验当前驱动。
-  - 仅对选中的 PCI 或 USB 物理网卡切换驱动。切换期间会断网，请先保存工作并准备备用网络。恢复等待时间默认为 90 秒，可设为 30–300 秒。程序会尝试重连原 Wi-Fi，在缺少地址时续租该网卡的 DHCP，并核对实际版本、INF 和公网状态。
-  - 默认启用自动回滚。仅当切换前正常、目标驱动已绑定、等待期结束时连续出现设备错误 10、31、37、39 或 43，且再次核对通过时，才尝试恢复原版本。若系统要求重启，重启后请重新诊断。设备消失或系统无法启动时请使用 Windows 恢复工具。
-  - 在「本机备份与恢复」分别回滚驱动或恢复匹配接口的 IPv4 与 DNS 设置。旧版备份可能没有网络快照。驱动备份、预检文件、变更记录分别保存在 `%LOCALAPPDATA%\Kwifi\data` 下的 `driver-backups`、`driver-cache`、`driver-history`。网络快照含接口地址和 Wi-Fi 配置名，不保存 Wi-Fi 密码。
-- **网络诊断与修复**
-  - 可选上行网卡，检查设备、驱动、链路、DHCP、IPv4、路由、DNS、公网、认证门户、代理与 VPN、共享服务和近期事件。公网探测绑定所选 IPv4，结合 HTTPS 预期响应、HTTP 跳转与 TCP 连接，DNS 使用系统解析器。探测站点被屏蔽时可能无法验证公网。
-  - 优先按诊断建议处理。修复前提示影响范围，执行后复检。刷新 DNS、关闭代理、重启共享服务和重置 Winsock 会影响其他应用。重置 Winsock 之后需要重启。
-- **实时设备与智能识别**：基于 ARP + `hosts.ics` + 反向 DNS + NetBIOS 与 OUI 品牌规则识别手机/平板/电脑/主机名称与型号，支持随机 MAC 合并、别名与备注持久化。
-- **单设备限速与优先级 P1–P5**：内嵌 WinDivert 数据面（`ttlfix`）实时执行各设备下载/上传 Mbps 限速与 5 档优先级调度（含本机优先级）。
-- **封禁 / 黑名单与隐身模式**：按 MAC + IPv4/IPv6 双向丢包封禁；隐身模式支持屏蔽热点网卡 IPv6、阻断 mDNS/LLMNR/NetBIOS 组播探测、将出站包 TTL 统一改写为 128。
-- **关闭界面退回托盘释放内存**：关闭窗口退回托盘时自动释放 WebView2 控制器与渲染进程并修剪工作集，再次打开按需重建。
-- **免确认开机自启**：基于 Windows 计划任务 `\KwifiAutoStart`（`HighestAvailable`）实现首次授权后开机静默驻留托盘（0 次 UAC 弹窗），并支持开机自动开热点与一键平滑接管旧版进程。
+> **升级提示**　kitewifi 原名 kwifi。Windows 请先退出旧版，配置、凭据及备份继续沿用。Android 保留应用 ID，CI 调试签名可能随构建变化。如系统提示签名冲突，请先记录设置，卸载旧版会清除应用数据。
 
-### 2. Android 端（超低内存原生架构）
-- **极致轻量化**：纯 Java 17 + Android Framework 原生视图 + R8 Full Mode 深度压缩，**零 Compose / Flutter / WebView / AppCompat / Material 重库 / 位图资源**，自定义零分配 `SparklineView` 实时曲线图；无后台守护时切后台自动停止轮询，并在设置页实时展示当前进程 PSS 内存占用。
-- **未联网也能开启热点（默认开启）**：未检测到外网上行接口时优先调用 `cmd wifi start-softap` 开启本地热点，总览页明确提示离线运行状态。
-- **三层权限自适配**：
+## 界面预览
+
+<table>
+  <tr>
+    <td width="78%" align="center"><a href="docs/images/console.png"><img src="docs/images/console.png" alt="Windows 热点控制台，含扫码入口、实时速率、带宽和开机设置"></a></td>
+    <td width="22%" align="center"><a href="docs/images/android.png"><img src="docs/images/android.png" alt="Android 总览页与扫码连接按钮"></a></td>
+  </tr>
+  <tr><td align="center">Windows · 热点控制台</td><td align="center">Android · 总览</td></tr>
+</table>
+
+截图使用测试数据。点击图片可放大查看，示例二维码仅用于展示。
+
+## 扫码连接
+
+<table>
+<tr>
+<td width="34%"><img src="docs/images/share.png" alt="分享热点二维码，可放大或保存为 PNG"></td>
+<td>
+
+**1. 开启热点**<br>
+在 Windows「热点控制台」或 Android「总览」里设置名称和密码，开启热点。
+
+**2. 展示二维码**<br>
+点击「扫码连接」。距离较远时可以放大，也可将二维码保存为 PNG。
+
+**3. 手机扫码加入**<br>
+用另一台设备的相机或 Wi-Fi 设置里的扫一扫，按系统提示加入网络。访客无需安装 kitewifi。
+
+**保管好二维码**<br>
+二维码在本机生成，包含热点密码。请只向可信的人展示。修改密码后请重新分享，已保存的旧图不会更新。
+
+</td>
+</tr>
+</table>
+
+## 管理接入设备
+
+查看每台设备的上下行速率，设置备注、封禁或解除封禁。给常用设备更高优先级，或单独限制大流量设备的上传和下载速度。P1 优先级最高，P5 最低。
+
+![设备列表中的实时速率、独立限速开关和优先级](docs/images/devices.png)
+
+Windows 使用 WinDivert 执行设备规则，控制热点和应用限速需要管理员权限。可在「程序与运行」中设置开机自启和无外网时开启本地热点。
+
+<details>
+<summary>Android 权限与功能对照</summary>
 
 | 权限模式 | 热点开关 / 重启 | 设备 / ARP 发现 | MAC + IP 双向封禁 | 单设备限速 & P1–P5 优先级 | 隐身模式（IPv6 / 组播 / TTL 64·128） |
 |---|---|---|---|---|---|
@@ -46,9 +77,13 @@
 | **Shizuku** | 支持 | 完整（`ip neigh` + DHCP 租约） | 需 Root（可保存配置） | 需 Root（可保存配置） | 需 Root（可保存配置） |
 | **只读降级** | 引导系统热点设置 | 已保存历史与基础 ARP | 需 Root | 需 Root | 需 Root |
 
-- **三页精简界面**：总览（Hero 开关 + 一键复制/显隐凭证 + 实时速率曲线 + 总带宽/本机优先级）、设备（已连接/黑名单分段切换 + 限速/备注编辑弹窗）、隐身与设置（IPv6/组播/TTL `64`·`128` 切换 + 能力矩阵 + 可选低功耗前台守护 + 环境诊断）。
+</details>
 
-## Windows 校园网自动登录（测试版）
+## 校园网自动登录
+
+仅 Windows 支持。可以同时启用多组配置，按列表顺序匹配。热点分享码不包含校园网账号或密码。
+
+![深色模式下的多组校园网配置与连接记录](docs/images/campus.png)
 
 1. 在 kitewifi 桌面窗口打开「校园网」。选择「黑龙江八一农垦大学」会预填深澜门户 `10.252.102.21` 和 AC ID `2`，其他学校请选「新增配置」。
 2. 填写 Wi-Fi 名称或认证网址，以及自己的账号和密码。只填 Wi-Fi 名称时，首次发现门户需在「确认门户」中核对地址，并重新输入密码。有线网络可只填认证网址。若系统不允许读取 Wi-Fi 名称，请检查 Windows 位置权限。
@@ -59,7 +94,41 @@
 
 账号等设置保存在 `%LOCALAPPDATA%\Kwifi\data\campus.json`，密码单独存入当前 Windows 用户的凭据管理器。删除配置会一并删除对应凭据。请仅使用可信学校门户，HTTP 无法保护传输中的敏感信息。仅适配常见深澜 SRUN、Dr.COM 和锐捷 ePortal 流程，学校定制的认证字段、验证码和多因素认证可能需要另行适配。
 
-## Windows 命令行参数
+## 网络诊断与驱动恢复
+
+Windows「网络诊断」可指定上行网卡，分 12 项检查硬件、驱动、无线链路、DHCP、地址、路由、DNS、公网、认证门户、代理、共享服务和近期系统事件。执行修复前会提示影响范围。
+
+![网络诊断的分项检查结果](docs/images/diagnosis.png)
+
+<details>
+<summary>查看驱动切换预检、备份与回滚说明</summary>
+
+<p align="center"><img src="docs/images/drivers.png" width="450" alt="驱动版本、来源、签名、恢复等待时间和自动回滚设置"></p>
+
+1. 在「网卡与驱动」选择物理网卡，从 Microsoft Update Catalog 或可信 HTTPS 镜像检索版本。选择「下载并检查」核对签名、硬件 ID、系统兼容性和候选 INF。
+2. **切换会暂时断网，请先保存工作，准备备用网络。** 确认后先导出并核验当前驱动。备份失败会停止切换。切换只针对所选 PCI 或 USB 网卡。
+3. 默认等待恢复 90 秒，可调为 30–300 秒。程序会复核版本与公网状态，尝试重连原 Wi-Fi，必要时续租该网卡的 DHCP。
+4. 自动回滚仅适用于切换前正常、目标驱动已绑定且持续出现 10、31、37、39、43 等指定设备错误的情况。DNS、DHCP 和校园认证问题不会触发自动回滚。
+5. 在「本机备份与恢复」可分别回滚驱动，或恢复匹配接口的 IPv4 与 DNS 设置。旧版备份可能没有网络快照。系统要求重启时，请在重启后复检。
+
+</details>
+
+## 常见问题
+
+**手机能连热点，为什么没有互联网？**<br>
+热点可能只提供本地连接。检查共享设备自身能否访问公网，校园网用户还需完成认证。Windows 可在「网络诊断」中查看获取地址、DNS 和门户状态。
+
+**扫码后提示密码错误怎么办？**<br>
+先核对系统实际热点名称和密码与应用内保存的配置。特别是 Android 系统设置直接开启的热点，应用未必能读取真实密码。保存正确配置后重新出码，必要时在访客设备上忘记旧网络。
+
+**二维码在哪里生成？**<br>
+编码在本机完成，不向在线制码服务发送热点信息，也无需申请相机权限。图片保存位置由系统或浏览器决定。扫码使用另一台设备的相机。
+
+**设置和日志保存在哪里？**<br>
+Windows 沿用 `%LOCALAPPDATA%\Kwifi\data`，其中 `driver-backups` 存放驱动和网络快照，`driver-history` 记录变更结果，`driver-cache` 存放预检文件。Android 设置保存在应用私有存储中。
+
+<details>
+<summary>Windows 命令行与静默安装参数</summary>
 
 ```text
 kitewifi.exe --tray               静默启动到系统托盘（计划任务默认参数）
@@ -72,6 +141,8 @@ kitewifi-setup.exe /S             静默安装到默认目录（Program Files\ki
 kitewifi-setup.exe /S /D=D:\kitewifi 静默安装到指定目录
 kitewifi-setup.exe --uninstall    卸载已安装的 kitewifi（支持配合 /S 与 --purge-data）
 ```
+
+</details>
 
 ## 从源码构建
 
@@ -89,23 +160,17 @@ powershell -ExecutionPolicy Bypass -File native\build.ps1
 powershell -ExecutionPolicy Bypass -File android\build.ps1
 ```
 
-或在 Linux / macOS：
+也可在 Linux 或 macOS 中执行以下命令。
 
 ```bash
 cd android
 ./gradlew testReleaseUnitTest assembleRelease
 ```
 
-产物位于 `android/kitewifi-1.3.0.apk`（及 `android/app/build/outputs/apk/release/app-release.apk`）并自动归档到 `builds\`。
+Gradle 产物位于 `android/app/build/outputs/apk/release/app-release.apk`。PowerShell 构建脚本还会生成 `android/kitewifi-1.3.1.apk` 并归档到 `builds\`。
 
-## 数据位置与隐私声明
+## 许可与使用范围
 
-- **Windows**：配置与日志保存在本地 `%LOCALAPPDATA%\Kwifi\data\`（`config.json`、`devices.json`、`server.log`、`kwifi.log`）。
-- **Android**：配置与设备规则保存在应用私有 `SharedPreferences`，不申请存储/通讯录等无关权限。
-- **隐私与溯源**：本程序不会向任何外部服务器上传任何网络配置或设备信息；所有发布二进制均由 `.github/workflows/release.yml` 与 `.github/workflows/build.yml` 从仓库源码构建。
+项目采用 [MIT 许可证](LICENSE)。二维码编码使用 [Project Nayuki QR Code generator](https://github.com/nayuki/QR-Code-generator)，版本与构建方式见 [第三方组件说明](ui/vendor/README.md)。Windows 流量管理使用 [WinDivert](native/win/WinDivert-LICENSE.txt)。
 
-## 已知限制
-
-- 控制热点、限速、封禁与隐身改写需要系统高权限（Windows 管理员 / Android Root 或 Shizuku）。
-- 隐身模式仅处理常见特征（TTL、组播探测、IPv6），不能保证绕过所有网络共享检测机制。
-- 请仅在自己拥有或获授权的网络环境中使用本工具（[MIT License](LICENSE)）。
+仅在自己拥有或获授权的网络环境使用。不同系统、无线网卡和校园网门户的支持程度有所差异，网络特征调整不能保证兼容所有共享环境。

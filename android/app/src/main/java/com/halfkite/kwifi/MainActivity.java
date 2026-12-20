@@ -95,6 +95,7 @@ public final class MainActivity extends Activity implements HotspotEngine.Listen
     private TextView editNetBtn;
     private TextView sysHotspotBtn;
     private TextView kvSsid;
+    private HotspotShare share;
     private TextView kvPass;
     private TextView kvPassToggle;
     private TextView kvBand;
@@ -160,9 +161,18 @@ public final class MainActivity extends Activity implements HotspotEngine.Listen
 
     @Override
     protected void onStop() {
+        if (share != null) share.hide();
         engine.removeListener(this);
         engine.pausePolling();
         super.onStop();
+    }
+
+    @Override
+    protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (request == HotspotShare.SAVE_PNG && share != null) {
+            share.saveResult(result == RESULT_OK && data != null ? data.getData() : null, actionExecutor);
+        }
     }
 
     @Override
@@ -186,6 +196,7 @@ public final class MainActivity extends Activity implements HotspotEngine.Listen
     }
 
     private void buildRootUi() {
+        share = null; // Recreate the sheet with the new palette on next use.
         palette = ThemePalette.resolve(this, store.getThemeMode());
 
         rootLayout = new LinearLayout(this);
@@ -426,6 +437,15 @@ public final class MainActivity extends Activity implements HotspotEngine.Listen
         kvGrid.addView(kvRow2, r2lp);
 
         hero.addView(kvGrid);
+        TextView qrButton = UiFactory.button(this, "扫码连接", palette.downFill, 0, palette.down, palette);
+        qrButton.setOnClickListener(v -> {
+            if (share == null) share = new HotspotShare(this, palette);
+            share.show(lastSnap, engine.getHotspotConfig());
+        });
+        LinearLayout.LayoutParams qrLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        qrLp.topMargin = dp(10);
+        hero.addView(qrButton, qrLp);
         page.addView(hero);
 
         // Telemetry Card
@@ -823,7 +843,7 @@ public final class MainActivity extends Activity implements HotspotEngine.Listen
         memText = UiFactory.title(this, "PSS 内存占用: —", palette, 13.5f);
         UiFactory.setTabular(memText);
         memBox.addView(memText);
-        TextView memNote = UiFactory.muted(this, "纯 Android 原生视图架构 · 零 WebView / 零 Compose / 零冗余图片", palette, 11);
+        TextView memNote = UiFactory.muted(this, "原生 Android 界面 · 二维码在本机生成", palette, 11);
         LinearLayout.LayoutParams mnlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         mnlp.topMargin = dp(3);
@@ -837,6 +857,23 @@ public final class MainActivity extends Activity implements HotspotEngine.Listen
         diagBtn.setOnClickListener(v -> showDoctorDialog());
         miscCard.addView(diagBtn, dblp);
         page.addView(miscCard);
+
+        LinearLayout intro = UiFactory.card(this, palette);
+        intro.addView(UiFactory.title(this, "关于 kitewifi  ·  " + BuildConfig.VERSION_NAME, palette, 15));
+        TextView help = UiFactory.muted(this, "在总览中开启热点，再点击「扫码连接」。访客可用手机相机扫码，或在 Wi-Fi 设置中选择扫码。\n\n在「设备」中查看流量、设置限速与优先级。部分功能需要 Root 或 Shizuku 授权。", palette, 13);
+        help.setPadding(0, dp(8), 0, dp(12));
+        help.setLineSpacing(dp(3), 1f);
+        intro.addView(help);
+        TextView license = UiFactory.muted(this, "二维码引擎  ·  Project Nayuki  /  MIT  ›", palette, 12);
+        license.setOnClickListener(v -> {
+            try (java.io.InputStream in = getAssets().open("nayuki.txt");
+                 java.util.Scanner reader = new java.util.Scanner(in, "UTF-8")) {
+                new android.app.AlertDialog.Builder(this).setTitle("QR Code generator")
+                        .setMessage(reader.useDelimiter("\\A").next()).setPositiveButton("关闭", null).show();
+            } catch (java.io.IOException e) { toast("无法打开许可说明"); }
+        });
+        intro.addView(license);
+        page.addView(intro);
 
         // Collapsible Log Card
         LinearLayout logCard = UiFactory.card(this, palette);
@@ -972,6 +1009,7 @@ public final class MainActivity extends Activity implements HotspotEngine.Listen
             HotspotConfig hcfg = engine.getHotspotConfig();
             kvSsid.setText(!s.ssid.isEmpty() ? s.ssid : (hcfg.ssid.isEmpty() ? "未设置" : hcfg.ssid));
             renderPasswordField(hcfg.password);
+            if (share != null) share.refresh(s, hcfg);
             kvBand.setText("2.4".equals(hcfg.band) ? "2.4 GHz" : "5".equals(hcfg.band) ? "5 GHz" : "自动");
             kvUplink.setText(s.uplinkIface.isEmpty() ? "—" : (s.uplinkIface + (s.uplinkIp.isEmpty() ? "" : " " + s.uplinkIp)));
 
