@@ -82,7 +82,7 @@ public final class GuardService extends Service implements HotspotEngine.Listene
     private void ensureChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && nm != null) {
             NotificationChannel ch = new NotificationChannel(
-                    CHANNEL_ID, "kwifi 后台守护", NotificationManager.IMPORTANCE_MIN);
+                    CHANNEL_ID, "kitewifi 后台守护", NotificationManager.IMPORTANCE_MIN);
             ch.setShowBadge(false);
             ch.setSound(null, null);
             ch.enableVibration(false);

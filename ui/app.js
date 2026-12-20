@@ -74,7 +74,7 @@ let showPass = false;
 
 const BAND_LABEL = { auto: '自动', '2.4': '2.4 GHz', '5': '5 GHz' };
 const PRIO_LABEL = { 1: 'P1 · 最高', 2: 'P2', 3: 'P3 · 默认', 4: 'P4', 5: 'P5 · 最低' };
-const APP_VERSION = '4';
+const APP_VERSION = '6';
 
 function showStaleBanner(show) {
   const b = document.getElementById('staleBanner');
@@ -119,7 +119,7 @@ async function api(path, options) {
   const data = await res.json().catch(() => ({}));
   if (data && data.error === 'unknown endpoint') {
     showStaleBanner(true);
-    toast('服务端还是旧版本，请重启「kwifi 服务」窗口', true);
+    toast('服务端还是旧版本，请重启「kitewifi 服务」窗口', true);
   }
   return data;
 }
@@ -737,6 +737,10 @@ function render(s) {
   if (el.tOfflineHotspot && !el.tOfflineHotspot.disabled) {
     el.tOfflineHotspot.checked = s.config?.offlineHotspot !== false;
   }
+  const mir = $('#driverMirrorInput');
+  if (mir && document.activeElement !== mir && s.config && typeof s.config.driverMirror === 'string') {
+    mir.value = s.config.driverMirror;
+  }
 
   const ttlState = s.stealth?.ttl || 'missing';
   paintDataPlane(Boolean(s.dataplane));
@@ -1128,7 +1132,12 @@ $('#netForm').addEventListener('submit', async (e) => {
   }
 });
 
-$('#doctorBtn').addEventListener('click', async () => {
+$('#doctorBtn').addEventListener('click', () => {
+  switchView('diagnose');
+  if (!lastDiagnose) runDiagnose();
+});
+
+$('#rawDoctorBtn')?.addEventListener('click', async () => {
   el.doctorOut.textContent = '正在诊断…';
   el.doctorDialog.showModal();
   const r = await api('/api/doctor');
@@ -1139,6 +1148,608 @@ $('#quitBtn').addEventListener('click', async () => {
   await api('/api/quit', { method: 'POST', body: JSON.stringify({ stopHotspot: status?.active }) });
   toast('已退出，可关闭此窗口');
   setTimeout(() => window.close(), 600);
+});
+
+// ---------------- multi-view navigation ----------------
+
+let currentView = 'hotspot';
+let nicsData = [];
+let selectedNic = null;
+let lastDrivers = [];
+let pendingInstallDriver = null;
+let lastDiagnose = null;
+let nicsLoaded = false;
+
+const viewMap = {
+  hotspot: $('#viewHotspot'),
+  campus: $('#viewCampus'),
+  drivers: $('#viewDrivers'),
+  diagnose: $('#viewDiagnose'),
+};
+
+function switchView(name) {
+  currentView = name;
+  for (const [k, pane] of Object.entries(viewMap)) {
+    if (pane) pane.hidden = k !== name;
+  }
+  document.querySelectorAll('.top-nav-btn').forEach((btn) => {
+    const active = btn.dataset.view === name;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-selected', String(active));
+  });
+  if (name === 'campus') campusSend('refresh');
+  if (name === 'drivers' && !nicsLoaded) {
+    loadNics();
+  }
+  if (name === 'diagnose' && !lastDiagnose) {
+    runDiagnose();
+  }
+}
+
+document.querySelectorAll('.top-nav-btn').forEach((btn) => {
+  btn.addEventListener('click', () => switchView(btn.dataset.view));
+});
+
+function escHtml(s) {
+  return String(s ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+// ---------------- NIC detection & Driver manager ----------------
+
+function updateSelectedNicSummary() {
+  const sum = $('#selectedNicSummary');
+  const link = $('#vendorSupportLink');
+  if (!selectedNic) {
+    if (sum) sum.textContent = '请先在上方选择一张物理网卡，检索最新与历史驱动版本';
+    return;
+  }
+  if (sum) {
+    sum.textContent = `${selectedNic.name} (${selectedNic.description}) · 当前驱动 v${selectedNic.driverVersion || '未知'} · HWID ${selectedNic.primaryHwid || '未知'}`;
+  }
+  if (link && selectedNic.vendorSupportUrl) {
+    link.href = selectedNic.vendorSupportUrl;
+    link.textContent = `${selectedNic.vendorName || '厂商'}官网驱动页`;
+  }
+}
+
+let driverBusy = false;
+let driverBackups = [];
+let driverHistory = [];
+let searchGeneration = 0;
+function clearCandidates() {
+  searchGeneration++;
+  lastDrivers = [];
+  $('#driverList').replaceChildren();
+  $('#driversEmpty').hidden = false;
+  $('#driversEmpty p').textContent = '尚未检索驱动版本';
+}
+function renderNics(data) {
+  const grid = $('#nicGrid');
+  const empty = $('#nicsEmpty');
+  const osMeta = $('#osMetaText');
+  if (!grid) return;
+
+  nicsData = Array.isArray(data?.nics) ? data.nics : [];
+  if (osMeta && data?.osInfo) {
+    osMeta.textContent = `当前系统：${data.osInfo.osLabel || ''} (Build ${data.osInfo.build || ''}) · 检测到 ${nicsData.length} 个网络适配器`;
+  }
+  if (!nicsData.length) {
+    selectedNic = null;
+    clearCandidates();
+    grid.innerHTML = '';
+    if (empty) {
+      empty.hidden = false;
+      empty.querySelector('p').textContent = '未检测到网络适配器';
+    }
+    return;
+  }
+  if (empty) empty.hidden = true;
+
+  selectedNic = nicsData.find(n => n.pnpDeviceId === selectedNic?.pnpDeviceId && n.name === selectedNic?.name);
+  if (!selectedNic) {
+    selectedNic = nicsData.find((n) => n.isPhysical && n.status === 'Up')
+      || nicsData.find((n) => n.isPhysical)
+      || nicsData[0];
+  }
+  updateSelectedNicSummary();
+  clearCandidates();
+  renderBackups();
+  grid.innerHTML = nicsData.map((n, idx) => {
+    const isSel = selectedNic && selectedNic.pnpDeviceId === n.pnpDeviceId && selectedNic.name === n.name;
+    const isUp = n.status === 'Up';
+    const mediaTag = n.mediaType === 'wifi' ? 'Wi-Fi' : n.mediaType === 'ethernet' ? '有线以太网' : '虚拟/其他';
+    const ipv4 = (n.ipv4 && n.ipv4.length) ? n.ipv4[0] : '—';
+    const speed = n.speedMbps > 0 ? `${n.speedMbps} Mbps` : (n.linkSpeed || '—');
+    const errHtml = n.errorCode ? `<span class="badge badge-warn">异常代码 ${escHtml(n.errorCode)}</span>` : '';
+    const phyTag = n.isPhysical ? '<span class="badge badge-soft">物理网卡</span>' : '<span class="badge badge-soft">虚拟适配器</span>';
+    return `
+      <div class="nic-card ${isSel ? 'selected' : ''}" data-nic-idx="${idx}">
+        <div class="nic-top">
+          <div>
+            <div class="nic-title">${escHtml(n.name)} <span class="badge ${isUp ? 'badge-ok' : 'badge-soft'}">${isUp ? '已连接' : escHtml(n.status)}</span> ${phyTag} ${errHtml}</div>
+            <div class="nic-sub">${escHtml(n.description)} · ${mediaTag}</div>
+          </div>
+        </div>
+        <div class="nic-facts mono-text">
+          <div><span class="nic-fact-k">驱动版本</span>${escHtml(n.driverVersion || '—')}</div>
+          <div><span class="nic-fact-k">发布日期</span>${escHtml(n.driverDate || '—')}</div>
+          <div><span class="nic-fact-k">提供方</span>${escHtml(n.driverProvider || n.vendorName || '—')}</div>
+          <div><span class="nic-fact-k">INF</span>${escHtml(n.infName || '—')}</div>
+          <div><span class="nic-fact-k">IPv4</span>${escHtml(ipv4)}</div>
+          <div><span class="nic-fact-k">速率</span>${escHtml(speed)}</div>
+          <div style="grid-column:1/-1"><span class="nic-fact-k">HWID</span>${escHtml(n.primaryHwid || n.pnpDeviceId || '—')}</div>
+          ${n.wifiStandards ? `<div style="grid-column:1/-1"><span class="nic-fact-k">无线协议</span>${escHtml(n.wifiStandards)}</div>` : ''}
+        </div>
+      </div>`;
+  }).join('');
+
+  grid.querySelectorAll('.nic-card').forEach((card) => {
+    card.addEventListener('click', () => {
+      const i = Number(card.dataset.nicIdx);
+      if (!Number.isNaN(i) && nicsData[i]) {
+        selectedNic = nicsData[i];
+        renderNics({ osInfo: data?.osInfo, nics: nicsData });
+      }
+    });
+  });
+}
+
+async function loadNics() {
+  const btn = $('#refreshNicsBtn');
+  if (btn) btn.disabled = true;
+  if (!nicsData.length && $('#nicsEmpty')) $('#nicsEmpty').hidden = false;
+  try {
+    const r = await api('/api/nics');
+    if (!r.ok) {
+      toast(r.error || '网卡检测失败', true);
+    } else {
+      nicsLoaded = true;
+      renderNics(r.data);
+      await loadDriverBackups();
+    }
+  } catch (e) {
+    toast(e.message, true);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+$('#refreshNicsBtn')?.addEventListener('click', loadNics);
+
+async function saveDriverMirror() {
+  const inp = $('#driverMirrorInput');
+  if (!inp) return;
+  const val = inp.value.trim();
+  if (val && !/^https:\/\//i.test(val)) return toast('镜像源需要 HTTPS 地址',true);
+  const r = await api('/api/config', {
+    method: 'POST',
+    body: JSON.stringify({ driverMirror: val }),
+  });
+  if (!r.ok) toast(r.error || '保存镜像源失败', true);
+  else toast(val ? '自定义镜像源已保存' : '已清除自定义镜像源');
+}
+
+$('#saveMirrorBtn')?.addEventListener('click', saveDriverMirror);
+
+function setDriverProgress(show, text = '') {
+  const box = $('#driverProgress');
+  const lbl = $('#driverProgressText');
+  if (box) box.hidden = !show;
+  if (lbl && text) lbl.textContent = text;
+}
+
+function renderDrivers(data) {
+  const listEl = $('#driverList');
+  const empty = $('#driversEmpty');
+  if (!listEl) return;
+
+  lastDrivers = Array.isArray(data?.drivers) ? data.drivers : [];
+  if (!lastDrivers.length) {
+    listEl.innerHTML = '';
+    if (empty) {
+      empty.hidden = false;
+      empty.querySelector('p').textContent = '未检索到匹配驱动';
+    }
+    return;
+  }
+  if (empty) empty.hidden = true;
+
+  listEl.innerHTML = lastDrivers.map((d, idx) => {
+    const badges = [];
+    if (d.isLatest) badges.push('<span class="badge badge-soft">最高版本</span>');
+    if (driverHistory.some(h => h.device === selectedNic?.pnpDeviceId && h.targetVersion === d.version && ['failed','offline','restored'].includes(h.status)))
+      badges.push('<span class="badge badge-warn">曾出现异常</span>');
+    if (d.isCurrent) badges.push('<span class="badge badge-ok">当前已装</span>');
+    else if (d.relation === 'newer') badges.push('<span class="badge badge-soft">较新版本</span>');
+    else if (d.relation === 'older') badges.push('<span class="badge badge-warn">历史版本</span>');
+    badges.push(`<span class="badge badge-soft">${d.sourceType === 'mirror' ? '镜像源' : '微软官方'}</span>`);
+
+    const btnText = '下载并检查';
+    const btnCls = 'ghost-btn small';
+    return `
+      <div class="driver-row ${d.isCurrent ? 'is-current' : ''}">
+        <div class="driver-row-main">
+          <div class="driver-row-head">
+            <span class="driver-ver mono-num">v${escHtml(d.version)}</span>
+            ${badges.join('')}
+          </div>
+          <div class="driver-row-sub">${escHtml(d.title)}</div>
+          <div class="driver-row-sub mono-text">发布日期：${escHtml(d.date || '—')} · 大小：${escHtml(d.size || '—')} · 适用：${escHtml(d.products || 'Windows 10/11')}</div>
+        </div>
+        <div class="driver-row-actions">
+          <button class="${btnCls}" type="button" data-drv-idx="${idx}">${btnText}</button>
+        </div>
+      </div>`;
+  }).join('');
+
+  listEl.querySelectorAll('[data-drv-idx]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const i = Number(btn.dataset.drvIdx);
+      if (lastDrivers[i]) openDriverConfirm(lastDrivers[i]);
+    });
+  });
+}
+
+async function searchDrivers() {
+  if (!selectedNic) {
+    await loadNics();
+  }
+  if (!selectedNic) {
+    toast('未找到可用网卡', true);
+    return;
+  }
+  if (driverBusy) return;
+  if (!selectedNic.isPhysical) return toast('请选择物理网卡', true);
+  const generation = ++searchGeneration;
+  const btn = $('#searchDriversBtn');
+  if (btn) btn.disabled = true;
+  setDriverProgress(true, `正在从官方与镜像源检索 ${selectedNic.primaryHwid || selectedNic.description} 的最新与历史驱动…`);
+  try {
+    const mirrorUrl = ($('#driverMirrorInput')?.value || '').trim();
+    const source = $('#driverSource')?.value || 'both';
+    const customVersion = ($('#driverVerFilter')?.value || '').trim();
+    const r = await api('/api/drivers/search', {
+      method: 'POST',
+      body: JSON.stringify({
+        hwid: selectedNic.primaryHwid || '',
+        query: selectedNic.description || selectedNic.name || '',
+        currentVersion: selectedNic.driverVersion || '',
+        source,
+        mirrorUrl,
+        customVersion,
+      }),
+    });
+    if (generation !== searchGeneration) return;
+    if (!r.ok) {
+      toast(r.error || '驱动检索失败', true);
+    } else {
+      renderDrivers(r.data);
+      toast(`已获取 ${r.data?.total || 0} 个可用驱动版本`);
+      for (const w of r.warnings || []) toast(w, true);
+    }
+  } catch (e) {
+    toast(e.message, true);
+  } finally {
+    setDriverProgress(false);
+    if (btn) btn.disabled = false;
+  }
+}
+
+$('#searchDriversBtn')?.addEventListener('click', searchDrivers);
+
+function reportDriver(text, tone = 'warn') {
+  const box = $('#driverResult');
+  box.textContent = text;
+  box.dataset.tone = tone;
+  box.hidden = false;
+}
+
+function targetFor(nic) {
+  return { pnpDeviceId: nic.pnpDeviceId, currentVersion: nic.driverVersion, infName: nic.infName };
+}
+
+const changeLabels = {
+  online: '版本已核实，公网可用', offline: '版本已核实，公网未恢复', reboot: '待重启后复检',
+  restored: '已自动还原原驱动', rollback_reboot: '回滚待重启', failed: '操作失败',
+  applying: '正在执行或上次中断，需复检',
+};
+
+async function openDriverConfirm(drv) {
+  if (driverBusy) return;
+  if (!status?.admin) return toast('请先授予管理员权限，再检查驱动', true);
+  const nic = selectedNic;
+  if (!nic?.isPhysical || !nic.pnpDeviceId) return toast('请选择物理网卡', true);
+  const generation = searchGeneration;
+  driverBusy = true;
+  $('#driverResult').hidden = true;
+  setDriverProgress(true, '正在下载并检查硬件 ID、系统兼容性和驱动签名，尚未安装…');
+  try {
+    const r = await api('/api/drivers/prepare', {method:'POST', body:JSON.stringify({
+      ...targetFor(nic), version:drv.version, updateId:drv.updateId, sourceType:drv.sourceType,
+      mirrorUrl:$('#driverMirrorInput').value.trim(), directUrl:drv.directUrl,
+    })});
+    if (generation !== searchGeneration) return reportDriver('网卡或列表已变化，请重新检查。');
+    if (!r.ok || !r.data?.ticket) return reportDriver(r.error || '驱动未通过预检', 'fail');
+    const check = r.data;
+    pendingInstallDriver = { ...targetFor(nic), ticket:check.ticket, version:drv.version };
+    $('#dcTitle').textContent = drv.relation === 'older' ? '确认降级驱动' : '确认切换驱动';
+    $('#dcDesc').textContent = nic.name + ' · ' + nic.description;
+    $('#dcCurVer').textContent = nic.driverVersion;
+    $('#dcTargetVer').textContent = drv.version;
+    $('#dcSource').textContent = drv.sourceType === 'mirror' ? '镜像源' : 'Microsoft Catalog';
+    $('#dcSize').textContent = (check.size / 1048576).toFixed(1) + ' MB';
+    $('#dcMatch').dataset.tone = 'ok';
+    const prior = driverHistory.some(h => h.device === nic.pnpDeviceId && h.targetVersion === drv.version && ['failed','offline','restored'].includes(h.status));
+    $('#dcMatch').textContent = (check.recommended && !prior ? '推荐版本 · ' : '') + '签名有效 · ' + check.inf + ' · ' + check.provider + '\n' + check.hardware;
+    $('#dcWarning').textContent = (prior ? '此版本曾出现异常。' : '') +
+      (check.up ? '该网卡正在使用，切换将中断连接。' : '该网卡当前未连接。') +
+      (status?.active ? '热点可能断开，联网后尝试恢复。' : '') + '请先保存工作，期间不要退出程序。';
+    $('#driverConfirmDialog').showModal();
+  } catch (e) { reportDriver(e.message,'fail'); }
+  finally { driverBusy = false; setDriverProgress(false); }
+}
+
+async function changeDriver(request, rollback) {
+  if (driverBusy) return;
+  if (!status?.admin) return toast('需要管理员权限',true);
+  if (request.pnpDeviceId !== selectedNic?.pnpDeviceId) return toast('目标已变化，请重新选择',true);
+  driverBusy = true;
+  $('#driverResult').hidden = true;
+  setDriverProgress(true, '正在核验备份、切换驱动并等待联网恢复，请勿关闭程序…');
+  try {
+    const r = await api('/api/drivers/' + (rollback ? 'rollback' : 'install'), {
+      method:'POST', body:JSON.stringify({...request, confirmed:true, restoreHotspot:!!status.active}),
+    });
+    const data = r.data;
+    const message = r.ok ? changeLabels[data?.status] : r.error;
+    const details = [message || '无法确认操作结果，请复检', data?.installedVersion && '实际版本 ' + data.installedVersion,
+      verdicts[data?.network]?.[0], ...(r.warnings || [])].filter(Boolean);
+    reportDriver(details.join(' · '), !r.ok ? 'fail' : data?.status === 'online' ? 'ok' : 'warn');
+    toast(details[0], !r.ok);
+    lastDiagnose = null;
+    clearCandidates();
+    await loadNics();
+  } catch (e) { reportDriver('未收到完整结果，请查看变更记录，勿重复安装。' + e.message,'fail'); }
+  finally { setDriverProgress(false); driverBusy = false; }
+}
+
+$('#driverConfirmForm').addEventListener('submit', event => {
+  if (event.submitter?.value !== 'save') return;
+  event.preventDefault();
+  const req = pendingInstallDriver;
+  pendingInstallDriver = null;
+  $('#driverConfirmDialog').close();
+  if (req) changeDriver({...req, autoRollback:$('#dcRollback').checked, timeout:Number($('#dcTimeout').value)},false);
+});
+
+function renderBackups() {
+  const id = selectedNic?.pnpDeviceId;
+  const backups = driverBackups.filter(b => id && b.pnpDeviceId === id);
+  $('#backupsEmpty').hidden = backups.length > 0;
+  const el = $('#backupList');
+  el.replaceChildren();
+  for (const b of backups) {
+    const row = document.createElement('div');
+    row.className = 'driver-row';
+    const label = document.createElement('div');
+    label.className = 'driver-row-main';
+    label.textContent = b.nicName + ' · v' + b.driverVersion + ' · ' + b.createdAt;
+    const actions = document.createElement('div');
+    actions.className = 'driver-row-actions';
+    const add = (text,fn) => {
+      const button = document.createElement('button');
+      button.className = 'ghost-btn small';
+      button.textContent = text;
+      button.onclick = fn;
+      actions.append(button);
+    };
+    if (b.hasNetwork) add('恢复网络设置', () => runDiagnoseFix('restore_network', null, selectedNic, b.id));
+    add('回滚驱动', () => {
+      if (!confirm('确认将 ' + selectedNic.description + ' 回滚到 ' + b.driverVersion + '？会先备份当前版本，网络将短暂中断。')) return;
+      changeDriver({...targetFor(selectedNic),backupId:b.id,timeout:90},true);
+    });
+    row.append(label,actions);
+    el.append(row);
+  }
+  const recent = driverHistory.filter(h => id && h.device === id);
+  $('#changeHistory').replaceChildren(...recent.map(h => {
+    const item = document.createElement('div');
+    item.className = 'driver-row';
+    item.textContent = [h.when, h.oldVersion + ' → ' + h.targetVersion, changeLabels[h.status], h.error, verdicts[h.network]?.[0]].filter(Boolean).join(' · ');
+    return item;
+  }));
+  if (!recent.length) $('#changeHistory').textContent = '这张网卡还没有变更记录';
+}
+
+async function loadDriverBackups() {
+  try {
+    const r = await api('/api/drivers/backups');
+    if (!r.ok) throw new Error(r.error || '备份读取失败');
+    driverBackups = r.data?.backups || [];
+    driverHistory = r.data?.history || [];
+    renderBackups();
+  } catch (e) { reportDriver(e.message,'fail'); }
+}
+$('#refreshBackupsBtn').onclick = loadDriverBackups;
+
+// ---------------- Network Diagnostics & Repair ----------------
+
+const verdicts = {
+  missing: ['未检测到物理网卡','检查设备管理器中是否存在该设备。'],
+  device: ['网卡设备异常','优先核对设备错误代码与近期驱动变更，必要时从本机备份回滚。'],
+  link: ['网卡尚未连接','检查 Wi-Fi 开关、接入点或网线。'],
+  dhcp: ['DHCP 未获得有效地址','先续租这张网卡的地址。若仍失败，检查路由器或重新连接原 Wi-Fi。'],
+  duplicate: ['IP 地址冲突','检查路由器和静态地址分配。'],
+  address: ['没有可用的 IPv4 地址','核对手动设置的 IP 地址和子网前缀。'],
+  route: ['缺少 IPv4 默认网关','核对地址来源与路由设置。'],
+  dns: ['域名解析失败','公网 TCP 可达，请检查 DNS 服务器与解析缓存。'],
+  portal: ['可能需要校园网认证','打开校园网检查登录状态。认证前无需回滚驱动。'],
+  unverified: ['暂未验证公网连接','检查上游、代理与 VPN。探测站点被屏蔽也会产生此结果。'],
+  online: ['公网连接正常','所选网卡通过 HTTPS 响应校验。历史事件单独列出。'],
+};
+const DIAG_META = {
+  hardware:'网卡硬件', driver:'驱动与签名', link:'连接与信号', dhcp:'DHCP 租约', address:'IP 地址',
+  gateway:'网关与路由', dns:'DNS 解析', internet:'公网可用性', portal:'认证门户',
+  proxy:'代理与 VPN', hotspot_stack:'热点与共享服务', events:'近期系统事件',
+};
+const repairNames = {campus:'校园网认证', renew_dhcp:'续租地址', flush_dns:'刷新 DNS', restart_nic:'重启网卡',
+  reconnect_wifi:'重连 Wi-Fi', disable_proxy:'关闭系统代理', restart_hotspot_svc:'重启无线与共享服务',
+  reset_winsock:'重置全局 Winsock，可能影响代理或 VPN，需要重启',restore_network:'恢复备份中的 IPv4 和 DNS 配置'};
+function statusLabel(st) {
+  return ({ok:'正常', warn:'注意', fail:'异常', skip:'跳过', info:'记录'})[st] || '未知';
+}
+
+function renderDiagnose(d) {
+  lastDiagnose = d;
+  const [headline,advice] = verdicts[d.verdict] || verdicts.unverified;
+  $('#diagScoreCircle').textContent = String(d.score ?? '—');
+  $('#diagScoreCircle').className = 'score-pill ' + d.level;
+  $('#diagHeadline').textContent = headline;
+  $('#diagSubline').textContent = (d.name || '自动选择') + ' · ' + d.timestamp + ' · IPv4';
+  const hint = $('#diagAdvice');
+  hint.hidden = false;
+  hint.dataset.tone = d.level;
+  hint.textContent = [advice,...(d.warnings || [])].join('\n');
+  const grid = $('#diagGrid');
+  grid.replaceChildren();
+  for (const c of d.checks || []) {
+    const card = document.createElement('div');
+    card.className = 'diag-card is-' + c.status;
+    const tone = c.status === 'ok' ? 'badge-ok' : ['warn','fail'].includes(c.status) ? 'badge-warn' : '';
+    card.innerHTML = '<div class="diag-card-head"><div class="diag-card-title">' +
+      escHtml(DIAG_META[c.id] || c.id) + '<span class="badge ' + tone + '">' + statusLabel(c.status) +
+      '</span></div><span class="badge badge-mono">' + escHtml(c.metric || '—') +
+      '</span></div><ul class="diag-details mono-text">' +
+      (c.details || []).map(line => '<li>' + escHtml(line) + '</li>').join('') + '</ul>';
+    if (c.fix && repairNames[c.fix]) {
+      const fix = document.createElement('button');
+      fix.textContent = repairNames[c.fix];
+      fix.className = 'ghost-btn small';
+      fix.onclick = () => runDiagnoseFix(c.fix,fix);
+      card.append(fix);
+    }
+    grid.append(card);
+  }
+  document.querySelectorAll('[data-fix]').forEach(btn => {
+    btn.disabled = (!d.pnpDeviceId && !['campus','backup'].includes(btn.dataset.fix)) ||
+      (btn.dataset.fix === 'reconnect_wifi' && !d.wifi) || (btn.dataset.fix === 'renew_dhcp' && !d.dhcp);
+  });
+  // Keep a bounded history of summaries, without device IDs, addresses or credentials.
+  try {
+    const list = JSON.parse(localStorage.getItem('kwifi-diag-history') || '[]');
+    list.unshift(d.timestamp + ' · ' + (d.name || '—') + ' · ' + headline);
+    const recent = list.slice(0,20);
+    localStorage.setItem('kwifi-diag-history',JSON.stringify(recent));
+    $('#diagHistory').replaceChildren(...recent.map(line => {
+      const row = document.createElement('div');
+      row.className = 'driver-row';
+      row.textContent = line;
+      return row;
+    }));
+  } catch { $('#diagHistory').textContent = '本地历史记录不可用'; }
+}
+
+let diagnosticBusy = false;
+async function runDiagnose() {
+  if (diagnosticBusy) return;
+  diagnosticBusy = true;
+  const btn = $('#runDiagBtn');
+  const selector = $('#diagTarget');
+  const id = selector.value;
+  btn.disabled = selector.disabled = true;
+  btn.textContent = '正在检测…';
+  lastDiagnose = null;
+  $('#diagHeadline').textContent = '正在分层检测网络';
+  $('#diagAdvice').hidden = true;
+  $('#diagGrid').replaceChildren();
+  $('#diagScoreCircle').textContent = '…';
+  document.querySelectorAll('[data-fix]').forEach(b => { b.disabled = true; });
+  try {
+    const r = await api('/api/diagnose',{method:'POST',body:JSON.stringify({pnpDeviceId:id})});
+    if (!r.ok || !r.data) throw new Error(r.error || '未获得有效诊断结果');
+    selector.replaceChildren(new Option('自动选择上行网卡',''));
+    for (const n of r.data.targets || []) selector.add(new Option(n.name + ' · ' + n.description,n.id));
+    selector.value = id;
+    renderDiagnose({...r.data,warnings:r.warnings});
+  } catch (e) {
+    $('#diagHeadline').textContent = '诊断未完成';
+    $('#diagSubline').textContent = e.message;
+    selector.value = '';
+    toast(e.message,true);
+  } finally {
+    diagnosticBusy = false;
+    btn.disabled = selector.disabled = false;
+    btn.textContent = '重新诊断';
+  }
+}
+$('#diagTarget').onchange = runDiagnose;
+$('#runDiagBtn').onclick = runDiagnose;
+
+async function runDiagnoseFix(fixAction, btn, target=lastDiagnose, backupId='') {
+  if (fixAction === 'campus') return switchView('campus');
+  if (fixAction === 'backup') {
+    selectedNic = nicsData.find(n => n.pnpDeviceId === target?.pnpDeviceId) || target;
+    switchView('drivers');
+    if (nicsLoaded) await loadNics();
+    return;
+  }
+  if (!target?.pnpDeviceId || !repairNames[fixAction]) return toast('请先诊断并选择物理网卡',true);
+  if (driverBusy || diagnosticBusy) return toast('请等待当前操作完成',true);
+  const scope = ['reconnect_wifi','renew_dhcp','restart_nic','restore_network'].includes(fixAction)
+    ? '网卡「' + target.name + '」' : '系统范围';
+  if (!confirm(scope + ' · ' + repairNames[fixAction] + '？\n可能中断连接或改变网络设置，执行后会重新检测。')) return;
+  if (btn) btn.disabled = true;
+  driverBusy = true;
+  const out = $('#diagFixOut');
+  let check = false;
+  try {
+    const r = await api('/api/diagnose/fix',{method:'POST',body:JSON.stringify({
+      fixAction,pnpDeviceId:target.pnpDeviceId,backupId,confirmed:true,
+    })});
+    if (!r.ok) throw new Error(r.error || '操作未完成');
+    out.textContent = r.data.output;
+    out.hidden = false;
+    check = !r.data.needsReboot;
+    toast(check ? '命令已执行，等待网络复检' : '请重启系统后复检');
+  } catch (e) {
+    out.textContent = e.message; out.hidden = false;
+    toast(e.message,true);
+  } finally {
+    driverBusy = false;
+    if (btn) btn.disabled = false;
+  }
+  if (check) {
+    const picker = $('#diagTarget');
+    if (![...picker.options].some(o => o.value === target.pnpDeviceId)) picker.add(new Option(target.name,target.pnpDeviceId));
+    picker.value = target.pnpDeviceId;
+    await new Promise(resolve => setTimeout(resolve,2000));
+    if (currentView !== 'diagnose') {
+      lastDiagnose = null;
+      switchView('diagnose');
+    } else if (picker.value === target.pnpDeviceId) await runDiagnose();
+  }
+}
+
+document.querySelectorAll('[data-fix]').forEach((btn) => {
+  btn.addEventListener('click', () => runDiagnoseFix(btn.dataset.fix, btn));
+});
+
+$('#copyDiagBtn')?.addEventListener('click', async () => {
+  if (!lastDiagnose) {
+    toast('请先运行一次网络诊断', true);
+    return;
+  }
+  try {
+    const {targets, pnpDeviceId, ...report} = lastDiagnose;
+    await navigator.clipboard.writeText(JSON.stringify(report, null, 2));
+    toast('诊断报告已复制到剪贴板');
+  } catch {
+    toast('复制失败', true);
+  }
 });
 
 const es = new EventSource('/api/events');
@@ -1161,3 +1772,181 @@ pollNow();
 checkBackend();
 setInterval(checkBackend, 10000);
 window.addEventListener('resize', () => status && renderChart(status.traffic?.history));
+
+// Campus credentials only cross the native WebView2 bridge, never localhost HTTP.
+const campusDialog = $('#campusDialog');
+const campusBridge = window.chrome?.webview;
+const campusKinds = { auto: '自动识别', srun: '深澜 SRUN', drcom: 'Dr.COM', ruijie: '锐捷' };
+let campusData = { profiles: [] };
+let campusEditId = '';
+let campusRendered = '';
+
+function campusSend(cmd, data = {}) {
+  if (!campusBridge) {
+    $('#campusState').textContent = '请在 kitewifi 桌面窗口中管理校园网';
+    $('#campusAdd').disabled = $('#campusPreset').disabled = true;
+    return;
+  }
+  campusBridge.postMessage(JSON.stringify({ cmd, ...data }));
+}
+
+function renderCampus(data) {
+  campusData = data;
+  const profiles = data.profiles;
+  const selected = profiles.find(p => p.id === data.current);
+  const wait = data.seconds ? ' · ' + data.seconds + ' 秒后重试' : '';
+  $('#campusState').textContent = data.error || (selected ? selected.name + ' · ' : '') + data.status + wait;
+  $('#campusNetwork').textContent = data.ssid ? '当前 Wi-Fi  ·  ' + data.ssid : '';
+  $('#campusDot').classList.toggle('online', data.status.startsWith('已联网'));
+  $('#campusLog').textContent = data.logs.join('\n') || '暂无连接记录';
+  $('#campusCount').textContent = profiles.filter(p => p.enabled).length + ' / ' + profiles.length + ' 已启用';
+  $('#campusEmpty').hidden = profiles.length > 0;
+  const key = JSON.stringify([profiles, data.current, data.status, data.discovered]);
+  if (key === campusRendered) return;
+  campusRendered = key;
+  const rows = $('#campusRows');
+  rows.replaceChildren();
+  profiles.forEach((p, i) => {
+    const row = document.createElement('div');
+    row.className = 'campus-row';
+    const label = document.createElement('label');
+    label.className = 'campus-switch';
+    const toggle = document.createElement('input');
+    toggle.type = 'checkbox';
+    toggle.className = 'switch';
+    toggle.checked = !!p.enabled;
+    toggle.setAttribute('aria-label', '启用 ' + p.name);
+    toggle.onchange = () => { campusRendered = ''; campusSend('toggle', { id: p.id }); };
+    label.append(toggle);
+    const item = document.createElement('div');
+    item.className = 'campus-item';
+    const title = document.createElement('strong');
+    const badge = document.createElement('span');
+    badge.className = 'badge';
+    badge.textContent = p.id === data.current ? data.status : p.enabled ? '等待匹配' : '已停用';
+    title.append(p.name, badge);
+    const details = document.createElement('span');
+    details.className = 'muted small';
+    details.textContent = [p.ssid || p.url.split('?')[0], campusKinds[p.kind], p.retry + ' 秒重试',
+      p.hotspot ? '联网后开热点' : '不自动开热点'].join('  ·  ');
+    item.append(title, details);
+    const actions = document.createElement('div');
+    actions.className = 'campus-actions';
+    const button = (text, fn) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'ghost-btn small';
+      b.textContent = text;
+      b.onclick = fn;
+      actions.append(b);
+    };
+    const run = cmd => campusSend(cmd, { id: p.id });
+    if (i) button('上移', () => run('up'));
+    button('测试连接', () => run('test'));
+    if (p.enabled && p.url) button('立即登录', () => run('login'));
+    button(!p.url && p.id === data.current && data.discovered ? '确认门户' : '编辑', () => editCampus(p));
+    button('复制', () => editCampus({ ...p, id: '', enabled: 0, name: p.name.slice(0, 36) + ' 副本' }));
+    button('删除', () => {
+      if (confirm('删除「' + p.name + '」及其保存的密码？')) run('delete');
+    });
+    row.append(label, item, actions);
+    rows.append(row);
+  });
+}
+
+campusBridge?.addEventListener('message', ({ data }) => {
+  if (!data?.campus) return;
+  if (data.cmd === 'save') {
+    $('#cSave').disabled = false;
+    if (data.error) campusError(data.error);
+    else {
+      campusDialog.close();
+      toast('校园网配置已保存');
+    }
+  } else if (data.error && data.cmd !== 'state') toast(data.error, true);
+  renderCampus(data);
+});
+setInterval(() => {
+  if (currentView === 'campus' && !document.hidden && !campusDialog.open) campusSend('state');
+}, 1000);
+
+function campusError(message) {
+  $('#cError').textContent = message;
+  $('#cError').hidden = !message;
+}
+function campusFields() {
+  const kind = $('#cKind').value;
+  $('#cAcField').hidden = !['auto', 'srun'].includes(kind);
+  $('#cServiceField').hidden = !['auto', 'ruijie'].includes(kind);
+}
+function editCampus(p = {}) {
+  campusEditId = p.id || '';
+  $('#campusForm').reset();
+  $('#campusTitle').textContent = p.id ? '编辑校园网' : '新增校园网';
+  $('#cName').value = p.name || '';
+  $('#cSsid').value = p.ssid || '';
+  $('#cKind').value = p.kind || 'auto';
+  $('#cUrl').value = p.url || '';
+  $('#cAc').value = p.ac || '';
+  $('#cService').value = p.service || '';
+  $('#cUser').value = p.user || '';
+  $('#cPassword').required = !p.id;
+  $('#cPassword').type = 'password';
+  $('#cPassword').placeholder = p.id ? '留空保留原密码' : '认证密码';
+  $('#cShow').textContent = '显示';
+  $('#cRetry').value = p.retry ?? 30;
+  $('#cHotspot').checked = !!p.hotspot;
+  $('#cEnabled').checked = p.enabled !== 0;
+  $('#cHere').disabled = !campusData.ssid;
+  const found = p.id && p.id === campusData.current && !p.url && campusData.discovered;
+  $('#cFound').hidden = !found;
+  $('#cFound').textContent = found ? '使用检测到的地址  ' + found : '';
+  $('#cFound').onclick = () => { $('#cUrl').value = found; };
+  $('#cSave').disabled = false;
+  campusFields();
+  campusError('');
+  campusDialog.showModal();
+}
+$('#campusAdd').onclick = () => editCampus();
+$('#campusPreset').onclick = () => editCampus({
+  name: '黑龙江八一农垦大学', kind: 'srun', ac: '2', url: 'http://10.252.102.21/?ac_id=2',
+});
+$('#cHere').onclick = () => { $('#cSsid').value = campusData.ssid; };
+$('#cKind').onchange = campusFields;
+$('#cCancel').onclick = () => campusDialog.close();
+campusDialog.onclose = () => { $('#cPassword').value = ''; };
+$('#cShow').onclick = () => {
+  const password = $('#cPassword');
+  password.type = password.type === 'text' ? 'password' : 'text';
+  $('#cShow').textContent = password.type === 'password' ? '显示' : '隐藏';
+};
+$('#campusForm').onsubmit = event => {
+  event.preventDefault();
+  const value = id => $('#' + id).value.trim();
+  const ssid = $('#cSsid').value;
+  let url = value('cUrl');
+  if (!ssid.trim() && !url) return campusError('Wi-Fi 名称和认证网址至少填写一项');
+  if (new TextEncoder().encode(ssid).length > 32) return campusError('Wi-Fi 名称最多 32 字节');
+  if (url) {
+    try {
+      const u = new URL(url.includes('://') ? url : 'http://' + url);
+      if (!['http:', 'https:'].includes(u.protocol) || u.username || u.password || u.hash ||
+          [...u.searchParams.keys()].some(k => /pass|token|secret|account|username|cookie/i.test(k))) {
+        return campusError('请填写不含账号、密码和令牌的 HTTP 或 HTTPS 门户地址');
+      }
+      if (u.pathname.includes('srun_portal_success')) {
+        const ac = u.searchParams.get('ac_id');
+        if (ac) $('#cAc').value = ac;
+        url = u.origin + '/';
+      } else url = u.href;
+    } catch { return campusError('认证网址格式有误'); }
+  }
+  $('#cSave').disabled = true;
+  campusSend('save', {
+    id: campusEditId || crypto.randomUUID().replaceAll('-', ''),
+    name: value('cName'), ssid, url, kind: value('cKind'), ac: value('cAc'),
+    service: value('cService'), user: value('cUser'), password: $('#cPassword').value,
+    retry: Number(value('cRetry')), hotspot: Number($('#cHotspot').checked),
+    enabled: Number($('#cEnabled').checked),
+  });
+};

@@ -1,5 +1,5 @@
 /*
- * kwifi.exe - native Windows shell for kwifi.
+ * kitewifi.exe - native Windows shell for kitewifi.
  *
  * One small program that:
  *   - embeds and runs the local HTTP backend (native/server.c)
@@ -34,7 +34,7 @@
 #include "server.h"
 #include "autostart.h"
 
-#define APP_TITLE       L"kwifi"
+#define APP_TITLE       L"kitewifi"
 #define TRAY_ID         1
 #define WM_TRAYICON     (WM_APP + 1)
 #define WM_APP_SHOW_UI  (WM_APP + 2)
@@ -773,7 +773,7 @@ static int run_selftest(void)
     wchar_t probe[MAX_PATH * 2];
 
     n += _snwprintf(report + n, 8192 - n,
-                    L"kwifi self test\n"
+                    L"kitewifi self test\n"
                     L"================\n"
                     L"version  : %hs\n"
                     L"exe      : %ls\n"
@@ -874,7 +874,7 @@ static int run_selftest(void)
     }
 
     if (!wcsstr(GetCommandLineW(), L"--quiet")) {
-        MessageBoxW(NULL, report, L"kwifi - self test", MB_ICONINFORMATION | MB_OK);
+        MessageBoxW(NULL, report, L"kitewifi - self test", MB_ICONINFORMATION | MB_OK);
     }
     return 0;
 }
@@ -1004,7 +1004,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
     wc.hIconSm = load_app_icon(16);
     RegisterClassExW(&wc);
 
-    g_hwnd = CreateWindowExW(0, wc.lpszClassName, L"kwifi", WS_POPUP,
+    g_hwnd = CreateWindowExW(0, wc.lpszClassName, L"kitewifi", WS_POPUP,
                              0, 0, 0, 0, NULL, NULL, inst, NULL);
     if (!g_hwnd) return 1;
 

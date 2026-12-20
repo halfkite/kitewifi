@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "kwifi"
+rootProject.name = "kitewifi"
 include(":app")

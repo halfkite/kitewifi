@@ -1,20 +1,20 @@
-# Sign kwifi.exe with a locally trusted code-signing certificate.
+# Sign kitewifi.exe with a locally trusted code-signing certificate.
 #
 # Windows shows "unknown publisher" for any unsigned program that asks for
 # administrator rights. The only real fix is a signature, so this script
 # creates a self-signed code-signing certificate, trusts it on this machine and
-# signs the exe. The UAC prompt then shows "kwifi" instead of an anonymous blob.
+# signs the exe. The UAC prompt then shows "kitewifi" instead of an anonymous blob.
 #
 # Run once with administrator rights:
 #   powershell -ExecutionPolicy Bypass -File tools\sign.ps1
 #
 # -Remove  delete the certificate and the trust entries again
-# -Export  also write kwifi-codesign.cer next to the exe, so other machines can
+# -Export  also write kitewifi-codesign.cer next to the exe, so other machines can
 #          trust it the same way
 
 param(
-  [string]$Exe = (Join-Path (Split-Path $PSScriptRoot -Parent) 'kwifi.exe'),
-  [string]$Subject = 'CN=kwifi, O=kwifi, C=CN',
+  [string]$Exe = (Join-Path (Split-Path $PSScriptRoot -Parent) 'kitewifi.exe'),
+  [string]$Subject = 'CN=kitewifi, O=kitewifi, C=CN',
   [switch]$Remove,
   [switch]$Export
 )
@@ -35,7 +35,7 @@ if ($Remove) {
   Get-ChildItem Cert:\LocalMachine\Root, Cert:\LocalMachine\TrustedPublisher, Cert:\LocalMachine\My -ErrorAction SilentlyContinue |
     Where-Object { $_.Subject -eq $Subject } |
     ForEach-Object { Remove-Item $_.PSPath -Force -ErrorAction SilentlyContinue }
-  Write-Host 'removed the kwifi signing certificate and trust entries'
+  Write-Host 'removed the kitewifi signing certificate and trust entries'
   return
 }
 
@@ -84,7 +84,7 @@ if ($sig.Status -ne 'Valid') {
 }
 
 if ($Export) {
-  $out = Join-Path (Split-Path $Exe) 'kwifi-codesign.cer'
+  $out = Join-Path (Split-Path $Exe) 'kitewifi-codesign.cer'
   Export-Certificate -Cert $cert -FilePath $out -Type CERT | Out-Null
   Write-Host "certificate exported: $out"
   Write-Host 'on another machine: double-click it and install into Trusted Root Certification Authorities'

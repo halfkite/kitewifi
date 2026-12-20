@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>kwifi</title>
+<title>kitewifi</title>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('rw-theme')||'light'}catch(e){}</script>
 <link rel="stylesheet" href="/styles.css" />
 </head>
@@ -19,10 +19,17 @@
           <circle cx="12" cy="17" r="1.4" fill="currentColor" stroke="none"/>
         </svg>
       </span>
-      <span class="brand-name">kwifi</span>
-      <span id="topVer" class="badge badge-mono">1.1.0</span>
+      <span class="brand-name">kitewifi</span>
+      <span id="topVer" class="badge badge-mono">1.3.0</span>
       <span id="dpBadge" class="badge" hidden>数据面</span>
     </div>
+
+    <nav class="top-nav" role="tablist" aria-label="功能导航">
+      <button class="top-nav-btn active" type="button" data-view="hotspot" role="tab" aria-selected="true">热点控制台</button>
+      <button class="top-nav-btn" type="button" data-view="campus" role="tab" aria-selected="false">校园网</button>
+      <button class="top-nav-btn" type="button" data-view="drivers" role="tab" aria-selected="false">网卡与驱动</button>
+      <button class="top-nav-btn" type="button" data-view="diagnose" role="tab" aria-selected="false">网络诊断</button>
+    </nav>
 
     <div class="topbar-right">
       <span id="adminBadge" class="badge badge-warn" hidden>非管理员</span>
@@ -32,7 +39,7 @@
           <path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.2 5.2l1.4 1.4M17.4 17.4l1.4 1.4M18.8 5.2l-1.4 1.4M6.6 17.4l-1.4 1.4"/>
         </svg>
       </button>
-      <button id="doctorBtn" class="ghost-btn" type="button" title="运行环境诊断">诊断</button>
+      <button id="doctorBtn" class="ghost-btn" type="button" title="打开网络诊断">诊断</button>
       <button id="quitBtn" class="ghost-btn danger-ghost" type="button" title="停止热点并退出">退出</button>
     </div>
   </div>
@@ -42,7 +49,7 @@
   <div id="staleBanner" class="banner banner-warn" hidden>
     <div class="banner-text">
       <b>后台服务版本不一致</b>
-      <small>界面与后台服务版本不匹配，请重启 kwifi 以确保功能正常。</small>
+      <small>界面与后台服务版本不匹配，请重启 kitewifi 以确保功能正常。</small>
     </div>
   </div>
 
@@ -54,6 +61,7 @@
     <button id="elevateBtn" class="btn btn-primary small" type="button">授予管理员权限</button>
   </div>
 
+  <div id="viewHotspot" class="view-pane">
   <div class="dashboard-grid">
     <!-- 左栏：网络控制与实时遥测 -->
     <section class="card hero-card">
@@ -278,7 +286,224 @@
       <pre id="log" class="log mono-text"></pre>
     </div>
   </section>
+  </div>
+
+  <!-- 网卡检测与驱动管理 -->
+<div class="view-pane" id="viewCampus" hidden>
+  <section class="card">
+    <div class="card-head">
+      <h2>校园网自动登录 <span id="campusCount" class="count">0</span></h2>
+      <div class="campus-actions">
+        <button class="ghost-btn" id="campusPreset">黑龙江八一农垦大学</button>
+        <button class="btn btn-primary" id="campusAdd">＋ 新增配置</button>
+      </div>
+    </div>
+    <div class="campus-summary">
+      <span class="dot" id="campusDot"></span>
+      <strong id="campusState" aria-live="polite">正在读取网络…</strong>
+      <span class="muted small" id="campusNetwork"></span>
+    </div>
+    <p class="hint">可同时启用多个配置。按列表顺序匹配，确认公网可用后才会按配置开启热点。请保持 kitewifi 在托盘运行。</p>
+    <div id="campusRows"></div>
+    <div class="empty" id="campusEmpty">
+      <p>还没有校园网配置</p>
+      <span class="muted small">添加 Wi-Fi 名称或认证网址，也可使用上方学校预设。</span>
+    </div>
+  </section>
+  <section class="card log-card">
+    <div class="card-head"><h2>连接记录</h2><span class="muted small">仅保留本次运行的最近 20 条</span></div>
+    <pre class="log" id="campusLog"></pre>
+  </section>
+</div>
+
+  <div id="viewDrivers" class="view-pane" hidden>
+    <section class="card">
+      <div class="section-bar">
+        <div>
+          <h2 class="sec-h2">本机网卡检测</h2>
+          <p id="osMetaText" class="muted small">自动识别硬件 ID (HWID)、当前驱动版本、INF 包名与 Wi-Fi 能力</p>
+        </div>
+        <button id="refreshNicsBtn" class="ghost-btn small" type="button">重新检测网卡</button>
+      </div>
+      <div id="nicGrid" class="nic-grid"></div>
+      <div id="nicsEmpty" class="empty" hidden>
+        <p>正在扫描本机网络适配器…</p>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="section-bar">
+        <div>
+          <h2 class="sec-h2">官方与镜像源驱动下载</h2>
+          <p id="selectedNicSummary" class="muted small">请先在上方选择一张物理网卡，检索最新与历史驱动版本</p>
+        </div>
+        <a id="vendorSupportLink" class="ghost-btn small" href="https://www.catalog.update.microsoft.com/" target="_blank" rel="noopener">厂商官网驱动页</a>
+      </div>
+
+      <div class="driver-toolbar">
+        <label class="tool-field">
+          <span>下载源</span>
+          <select id="driverSource">
+            <option value="both">微软官方 + 镜像源</option>
+            <option value="official">微软官方 Catalog</option>
+            <option value="mirror">仅镜像源</option>
+          </select>
+        </label>
+        <label class="tool-field tool-field-grow">
+          <span>自定义镜像源（JSON 清单或 Catalog 反代前缀，留空仅用官方源）</span>
+          <div class="inline-input-row">
+            <input id="driverMirrorInput" type="url" placeholder="https://mirror.example.com/drivers.json 或 Catalog 镜像基址" />
+            <button id="saveMirrorBtn" class="ghost-btn small" type="button">保存镜像</button>
+          </div>
+        </label>
+        <label class="tool-field">
+          <span>版本筛选（可选）</span>
+          <input id="driverVerFilter" type="text" placeholder="如 24.50 或 23." />
+        </label>
+        <div class="tool-act">
+          <button id="searchDriversBtn" class="btn btn-primary" type="button">检测最新与历史驱动</button>
+        </div>
+      </div>
+
+      <div id="driverProgress" class="progress-banner" hidden>
+        <span class="dot pending"></span>
+        <span id="driverProgressText" class="small">正在查询可用驱动…</span>
+      </div>
+
+      <div id="driverResult" class="tool-result" role="status" hidden></div>
+      <div id="driverList" class="driver-list"></div>
+      <div id="driversEmpty" class="empty">
+        <p>尚未检索驱动版本</p>
+        <span class="muted small">点击「检测最新与历史驱动」，将列出候选版本。安装前还需验证签名、硬件 ID 和系统兼容性</span>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="section-bar">
+        <div>
+          <h2 class="sec-h2">本机备份与恢复</h2>
+          <p class="muted small">仅显示所选网卡的备份。恢复前会重新验证设备、签名与版本。</p>
+        </div>
+        <button id="refreshBackupsBtn" class="ghost-btn small" type="button">刷新备份</button>
+      </div>
+      <div id="backupList" class="driver-list"></div>
+      <div id="backupsEmpty" class="empty">
+        <p>暂无驱动备份记录</p>
+        <span class="muted small">首次在 kitewifi 安装或切换网卡驱动时会自动生成当前驱动备份</span>
+      </div>
+    </section>
+    <section class="card">
+      <div class="section-bar"><h2 class="sec-h2">驱动变更记录</h2><span class="muted small">最近 30 次 · 仅本机</span></div>
+      <div id="changeHistory" class="driver-list"></div>
+    </section>
+  </div>
+
+  <!-- 网络诊断与一键修复 -->
+  <div id="viewDiagnose" class="view-pane" hidden>
+    <section class="card diag-hero">
+      <div class="diag-score-wrap">
+        <div id="diagScoreCircle" class="score-pill">—</div>
+        <div>
+          <h2 id="diagHeadline" class="sec-h2">网络诊断尚未运行</h2>
+          <p id="diagSubline" class="muted small">覆盖物理网卡、默认网关、公网连通、DNS 解析、系统代理/认证门户与热点协议栈</p>
+        </div>
+      </div>
+      <div class="hero-actions">
+        <select id="diagTarget" aria-label="诊断网卡"><option value="">自动选择上行网卡</option></select>
+        <button id="rawDoctorBtn" class="ghost-btn small" type="button">环境原始信息</button>
+        <button id="copyDiagBtn" class="ghost-btn small" type="button">复制报告</button>
+        <button id="runDiagBtn" class="btn btn-primary" type="button">立即全面诊断</button>
+      </div>
+    </section>
+
+    <div class="tool-result" id="diagAdvice" role="status" hidden></div>
+    <div id="diagGrid" class="diag-grid"></div>
+    <details class="card"><summary>近期诊断记录</summary><div id="diagHistory" class="driver-list"></div></details>
+
+    <section class="card">
+      <div class="section-bar">
+        <div>
+          <h2 class="sec-h2">网络修复工具箱</h2>
+          <p class="muted small">先诊断，再确认操作。重连和续租只针对本次诊断的网卡。</p>
+        </div>
+      </div>
+      <div class="toolkit-grid">
+        <button class="tool-btn" type="button" data-fix="reconnect_wifi"><b>重连当前 Wi-Fi</b><small>使用 Windows 保存的无线配置</small></button>
+        <button class="tool-btn" type="button" data-fix="campus"><b>检查校园网认证</b><small>查看登录状态或重新认证</small></button>
+        <button class="tool-btn" type="button" data-fix="backup"><b>查看本机备份</b><small>恢复网卡配置或驱动</small></button>
+        <button class="tool-btn" type="button" data-fix="flush_dns">
+          <b>刷新 DNS 缓存</b>
+          <small>ipconfig /flushdns</small>
+        </button>
+        <button class="tool-btn" type="button" data-fix="renew_dhcp">
+          <b>重新获取 DHCP IP</b>
+          <small>仅续租选中网卡，跳过静态地址</small>
+        </button>
+        <button class="tool-btn" type="button" data-fix="restart_nic">
+          <b>重启当前网卡</b>
+          <small>重新初始化适配器（需管理员）</small>
+        </button>
+        <button class="tool-btn" type="button" data-fix="disable_proxy">
+          <b>关闭系统代理</b>
+          <small>清除无效 HTTP/SOCKS 代理占用</small>
+        </button>
+        <button class="tool-btn" type="button" data-fix="restart_hotspot_svc">
+          <b>重启热点与共享服务</b>
+          <small>影响 WLAN、ICS 及移动热点</small>
+        </button>
+        <button class="tool-btn danger-tool" type="button" data-fix="reset_winsock">
+          <b>重置 Winsock</b>
+          <small>影响系统网络组件，需要重启</small>
+        </button>
+      </div>
+      <pre id="diagFixOut" class="log mono-text diag-fix-out" hidden></pre>
+    </section>
+  </div>
 </main>
+
+<dialog class="dialog" id="campusDialog">
+  <form id="campusForm" autocomplete="off">
+    <div class="card-head"><h2 id="campusTitle">新增校园网</h2>
+      <label class="campus-switch">启用<input type="checkbox" class="switch" id="cEnabled" checked></label>
+    </div>
+    <label class="field"><span>配置名称</span><input id="cName" required maxlength="40" placeholder="例如：宿舍校园网"></label>
+    <div class="campus-grid">
+      <label class="field"><span>Wi-Fi 名称</span><div class="campus-inline">
+        <input id="cSsid" maxlength="32" placeholder="可留空"><button class="ghost-btn" id="cHere" type="button">当前</button>
+      </div></label>
+      <label class="field"><span>认证协议</span><select id="cKind">
+        <option value="auto">自动识别</option><option value="srun">深澜 SRUN</option>
+        <option value="drcom">Dr.COM · ePortal</option><option value="ruijie">锐捷 ePortal</option>
+      </select></label>
+    </div>
+    <label class="field"><span>认证网址 · 与 Wi-Fi 名称至少填写一项</span>
+      <input id="cUrl" maxlength="2048" placeholder="留空时尝试发现门户，首次需确认地址">
+    </label>
+    <button class="ghost-btn small" id="cFound" type="button" hidden></button>
+    <div class="campus-grid">
+      <label class="field"><span>账号（含运营商后缀）</span><input id="cUser" maxlength="100" required autocomplete="off"></label>
+      <label class="field"><span>密码</span><div class="campus-inline">
+        <input id="cPassword" type="password" autocomplete="new-password" maxlength="256">
+        <button type="button" class="ghost-btn" id="cShow">显示</button>
+      </div></label>
+      <label class="field" id="cAcField"><span>深澜接入点 AC ID</span>
+        <input id="cAc" inputmode="numeric" pattern="[0-9]{1,8}" placeholder="自动获取"></label>
+      <label class="field" id="cServiceField"><span>锐捷服务名 / 运营商</span>
+        <input id="cService" maxlength="32" placeholder="可选"></label>
+      <label class="field"><span>无公网时重试间隔（秒）</span>
+        <input id="cRetry" type="number" min="10" max="86400" value="30" required></label>
+    </div>
+    <label class="switch-row"><span class="switch-copy"><b>联网后自动开启热点</b>
+      <small>沿用热点管理中的设置，需要管理员权限。</small></span>
+      <input id="cHotspot" class="switch" type="checkbox"></label>
+    <p class="hint">密码由 Windows 凭据管理器保存。仅填写可信的学校网址，HTTP 连接可能泄露账号信息。</p>
+    <p id="cError" role="alert" hidden></p>
+    <div class="dialog-actions">
+      <button class="ghost-btn" id="cCancel" type="button">取消</button>
+      <button class="btn btn-primary" id="cSave" type="submit">保存配置</button>
+    </div>
+  </form>
+</dialog>
 
 <dialog id="netDialog" class="dialog">
   <form method="dialog" id="netForm">
@@ -327,6 +552,36 @@
     <div class="dialog-actions">
       <button id="doctorCopy" type="button" class="ghost-btn">复制报告</button>
       <button value="close" class="btn btn-primary">关闭</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="driverConfirmDialog" class="dialog">
+  <form method="dialog" id="driverConfirmForm">
+    <div class="dialog-head">
+      <h2 id="dcTitle">确认安装网卡驱动</h2>
+      <p class="muted small" id="dcDesc">—</p>
+    </div>
+    <dl class="fact-grid" style="margin-bottom:12px">
+      <div><dt>当前版本</dt><dd id="dcCurVer" class="mono-num">—</dd></div>
+      <div><dt>目标版本</dt><dd id="dcTargetVer" class="mono-num">—</dd></div>
+      <div><dt>驱动来源</dt><dd id="dcSource">—</dd></div>
+      <div><dt>包体积</dt><dd id="dcSize" class="mono-num">—</dd></div>
+    </dl>
+    <label class="switch-row" style="margin-bottom:10px">
+      <span class="switch-copy">
+        <b>安装前自动备份当前驱动</b>
+        <small>导出并核验本机副本，备份失败将停止切换</small>
+      </span>
+      <span class="badge badge-ok">必须通过</span>
+    </label>
+    <p id="dcMatch" class="tool-result"></p>
+    <label class="switch-row"><span class="switch-copy"><b>驱动启动失败时自动回滚</b><small>仅在持续出现明确设备错误时执行，DNS 和认证异常不触发</small></span><input type="checkbox" id="dcRollback" class="switch" checked></label>
+    <label class="switch-row"><span class="switch-copy"><b>恢复等待时间（秒）</b><small>等待网卡、原 Wi-Fi、DHCP 和公网恢复</small></span><input type="number" id="dcTimeout" min="30" max="300" required value="90"></label>
+    <p class="hint warn-text" id="dcWarning"></p>
+    <div class="dialog-actions">
+      <button value="cancel" class="ghost-btn" formnovalidate>取消</button>
+      <button id="dcConfirmBtn" value="save" class="btn btn-primary">确认切换</button>
     </div>
   </form>
 </dialog>

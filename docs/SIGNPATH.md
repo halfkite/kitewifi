@@ -11,14 +11,14 @@
 
 | 条件 | 我们的状态 |
 |---|---|
-| 公开的 GitHub 仓库 | ✅ <https://github.com/halfkite/kwifi> |
+| 公开的 GitHub 仓库 | ✅ <https://github.com/halfkite/kitewifi> |
 | OSI 认可的开源许可证 | ✅ MIT |
 | 至少发布过一个 Release | ✅ v0.6.0 |
 | 由 CI 从源码构建（不能手工上传） | ✅ `.github/workflows/build.yml` |
 | 主页有 Code signing policy 段落 | ✅ README 末尾 |
 | 维护者 GitHub 开 2FA | ⚠️ **你需要确认** → <https://github.com/settings/security> |
 | 团队角色（Authors / Reviewers / Approvers） | ⚠️ 单人项目也要写清楚 |
-| 产品名/版本在二进制里固定且可校验 | ✅ `ProductName=kwifi`、`FileVersion=0.6.0.0` |
+| 产品名/版本在二进制里固定且可校验 | ✅ `ProductName=kitewifi`、`FileVersion=0.6.0.0` |
 
 ### ⚠️ 两个真实风险
 
@@ -38,7 +38,7 @@
 识别为共享，字面上接近这一类。
 
 **应对**：申请时把隐身模式描述为**隐私与兼容性**功能（减少设备在共享网络上的不必要
-暴露），**不要**写成"绕过校园网检测"。如果被拒，可以做 `kwifi-lite`（去掉隐身和 TTL
+暴露），**不要**写成"绕过校园网检测"。如果被拒，可以做 `kitewifi-lite`（去掉隐身和 TTL
 改写）单独申请。
 
 ---
@@ -49,12 +49,12 @@
 
 **Project name**
 ```
-kwifi
+kitewifi
 ```
 
 **Repository URL**
 ```
-https://github.com/halfkite/kwifi
+https://github.com/halfkite/kitewifi
 ```
 
 **License**
@@ -64,7 +64,7 @@ MIT
 
 **Project description**
 ```
-kwifi is a Windows 10/11 hotspot console. It turns a Wi-Fi adapter into an access
+kitewifi is a Windows 10/11 hotspot console. It turns a Wi-Fi adapter into an access
 point, lists connected devices, and lets the user cap each device's upload and
 download speed, assign priority tiers, and keep a blocklist. Everything runs
 locally; no data leaves the machine.
@@ -97,8 +97,8 @@ All binaries are produced by GitHub Actions from this repository; there are no
 out-of-band builds. The build is reproducible from a clean checkout and needs
 only zig (the C compiler is vendored through zig, the WebView2 headers are in
 `native/wv2shim/`). Version metadata is enforced at build time
-(ProductName=kwifi, FileVersion=<tag>), and the release workflow publishes exactly
-one file: kwifi-<version>.exe.
+(ProductName=kitewifi, FileVersion=<tag>), and the release workflow publishes exactly
+one file: kitewifi-<version>.exe.
 ```
 
 ---
@@ -111,7 +111,7 @@ one file: kwifi-<version>.exe.
 
 | 项目 | 值 | 说明 |
 |---|---|---|
-| Project slug | `kwifi` | 建 Project 时填 |
+| Project slug | `kitewifi` | 建 Project 时填 |
 | Signing policy slug | `release-signing` | 需要人工批准的策略 |
 | Artifact configuration slug | `exe` | 见下面的 XML |
 
@@ -121,17 +121,17 @@ one file: kwifi-<version>.exe.
 
 ```xml
 <artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
-  <pe-file path="kwifi-*.exe">
+  <pe-file path="kitewifi-*.exe">
     <authenticode-sign />
   </pe-file>
 </artifact-configuration>
 ```
 
-如果后台要求固定文件名，就把 `kwifi-*.exe` 换成具体名字；我们的 CI 上传的产物名是
-`kwifi-<version>.exe`。
+如果后台要求固定文件名，就把 `kitewifi-*.exe` 换成具体名字；我们的 CI 上传的产物名是
+`kitewifi-<version>.exe`。
 
 > SignPath 条款要求**固定产品名与版本**。我们的 exe 已经带
-> `ProductName=kwifi` 和 `FileVersion=<tag>`，这是用 `native/respatch.c` 写进去的。
+> `ProductName=kitewifi` 和 `FileVersion=<tag>`，这是用 `native/respatch.c` 写进去的。
 > 如果要显式声明限制，可以加 `<metadata-restrictions>`，但当前设置已满足要求。
 
 ### 3. 拿 API token
@@ -147,7 +147,7 @@ SignPath 后台 → User settings → API tokens → 新建，权限选
 |---|---|---|
 | Secret | `SIGNPATH_API_TOKEN` | 上一步的 token |
 | Variable | `SIGNPATH_ORGANIZATION_ID` | SignPath 后台 URL 里那串 GUID |
-| Variable | `SIGNPATH_PROJECT_SLUG` | `kwifi` |
+| Variable | `SIGNPATH_PROJECT_SLUG` | `kitewifi` |
 | Variable | `SIGNPATH_SIGNING_POLICY_SLUG` | `release-signing` |
 | Variable | `SIGNPATH_ARTIFACT_CONFIGURATION_SLUG` | `exe` |
 
@@ -177,7 +177,7 @@ SignPath 的 OSS 申请通常 **1–2 周**，而且每次发版都要人工批�
 
 1. **先用付费证书顶上**：Certum 个人 OV 约 ¥600/年，只审身份不审用途，
    详见 [SIGNING.md](SIGNING.md)
-2. **改造后重投**：做 `kwifi-lite`（去掉隐身和 TTL 改写），删掉相关描述后重新申请
+2. **改造后重投**：做 `kitewifi-lite`（去掉隐身和 TTL 改写），删掉相关描述后重新申请
 3. **先攒声誉再申请**：多几个版本、有下载量、被别的项目引用之后再投
 
 被拒不影响现在的一切——未签名的版本照常发布，Release 说明里有 SHA-256 可核对。

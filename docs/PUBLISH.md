@@ -17,7 +17,7 @@ powershell -ExecutionPolicy Bypass -File tools\publish.ps1
 
 1. 把 git 和 gh 指向代理 `127.0.0.1:7897`（可用 `-Proxy` 改）
 2. 检查 gh 是否登录，没登录就带你走一遍 `gh auth login`
-3. 创建公开仓库 `kwifi`，推送 `main`
+3. 创建公开仓库 `kitewifi`，推送 `main`
 4. 打 tag `v0.6.0` 并推送，触发 `release.yml` 自动构建发布
 
 可重复执行：仓库/远程/tag 已存在时会跳过，不会重复创建。
@@ -25,7 +25,7 @@ powershell -ExecutionPolicy Bypass -File tools\publish.ps1
 参数：
 
 ```powershell
--Repo kwifi-hotspot      # 换仓库名
+-Repo kitewifi-hotspot      # 换仓库名
 -Tag v0.6.0              # 换版本号
 -Proxy http://127.0.0.1:7890   # 换代理端口
 -SkipTag                 # 只推代码，不发布
@@ -50,7 +50,7 @@ gh auth login
 ```powershell
 git config --global http.https://github.com.proxy http://127.0.0.1:7897
 cd D:\ai\redianwifi
-gh repo create kwifi --public --source=. --remote=origin --push
+gh repo create kitewifi --public --source=. --remote=origin --push
 ```
 
 ### 第 3 步：发 0.6.0
@@ -60,7 +60,7 @@ git tag v0.6.0
 git push origin v0.6.0
 ```
 
-2～4 分钟后 `https://github.com/<你>/kwifi/releases` 就有 `kwifi.exe` 和 `SHA256SUMS.txt`。
+2～4 分钟后 `https://github.com/<你>/kitewifi/releases` 就有 `kitewifi.exe` 和 `SHA256SUMS.txt`。
 
 ---
 
@@ -70,7 +70,7 @@ git push origin v0.6.0
 |---|---|
 | 账号密码（`data/config.json`） | 未提交，在 `.gitignore` 里 |
 | 设备历史（`data/devices.json`） | 未提交 |
-| 编译产物（`kwifi.exe`、`embedded.h`、`.o`） | 未提交，CI 现场生成 |
+| 编译产物（`kitewifi.exe`、`embedded.h`、`.o`） | 未提交，CI 现场生成 |
 | `legacy/`（旧 Node 后端） | 未提交 |
 | `docs/re-connectify.md`（对商业软件逆向的记录） | **未提交**，见下方说明 |
 
@@ -101,7 +101,7 @@ DNS 被污染，gh 不读 Windows 系统代理。先 `$env:HTTPS_PROXY="http://1
 Token 不对。classic token 固定 40 位（`ghp_` + 36 位），复制时容易少一位。用浏览器登录更稳。
 
 **`Permission denied (publickey)`**
-走了 SSH 但没密钥。改 HTTPS：`git remote set-url origin https://github.com/<你>/kwifi.git`
+走了 SSH 但没密钥。改 HTTPS：`git remote set-url origin https://github.com/<你>/kitewifi.git`
 
 **CI 构建失败**
 看 Actions 日志。本地先验证：`powershell -ExecutionPolicy Bypass -File native\build.ps1 -Version 0.6.0.0`

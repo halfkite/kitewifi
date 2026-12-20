@@ -223,7 +223,7 @@ public final class HotspotEngine {
 
     public ActionResult updateHotspotConfig(String ssid, String password, String band) {
         HotspotConfig cfg = store.getHotspotConfig();
-        cfg.ssid = ssid == null || ssid.trim().isEmpty() ? "kwifi" : ssid.trim();
+        cfg.ssid = ssid == null || ssid.trim().isEmpty() ? "kitewifi" : ssid.trim();
         cfg.password = password == null ? "" : password;
         cfg.band = (band == null || band.isEmpty()) ? "auto" : band;
         store.saveHotspotConfig(cfg);
@@ -311,7 +311,7 @@ public final class HotspotEngine {
 
     public String runDoctor() {
         StringBuilder sb = new StringBuilder();
-        sb.append("kwifi Android ").append(BuildConfig.VERSION_NAME).append('\n');
+        sb.append("kitewifi Android ").append(BuildConfig.VERSION_NAME).append('\n');
         sb.append("设备型号: ").append(Build.MANUFACTURER).append(' ').append(Build.MODEL)
                 .append(" (Android ").append(Build.VERSION.RELEASE).append(" / SDK ").append(Build.VERSION.SDK_INT).append(")\n");
         sb.append("权限模式: ").append(priv.getMode().label)

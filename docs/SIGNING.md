@@ -53,7 +53,7 @@ Foundation），再让通过审核的开源项目用它的 HSM 签名。签名�
 2. 至少发布一个 Release（有可下载的构建产物）。
 3. 打开 <https://signpath.org/apply> → 填表：
    - 仓库地址
-   - 项目简介（kwifi：Windows 热点管理工具）
+   - 项目简介（kitewifi：Windows 热点管理工具）
    - 为什么需要签名（用户下载后被杀软/SmartScreen 拦、UAC 显示未知发布者）
 4. 等审核，通常 **1–2 周**。只有仓库 owner / 有发布权限的维护者能代表项目申请。
 5. 通过后在 <https://app.signpath.io> 拿到 organization id，创建 project / signing
@@ -76,14 +76,14 @@ Foundation），再让通过审核的开源项目用它的 HSM 签名。签名�
 > Software must not include features designed to identify or exploit security
 > vulnerabilities or **circumvent security measures of their execution environment**.
 
-kwifi 的「隐身模式」——TTL 归一、屏蔽组播探测、让下游设备不被校园网识别为共享
+kitewifi 的「隐身模式」——TTL 归一、屏蔽组播探测、让下游设备不被校园网识别为共享
 ——在字面上非常接近「规避网络侧的检测/管控措施」。SignPath 的证书上写着他们的名字，
 他们对这类功能通常很谨慎，**有较大可能被拒**。
 
 几条现实建议：
 
 1. **先照实申请**，但把隐身模式描述为"兼容性/隐私"功能，而不是"绕过检测"。
-2. 如果被拒，可以做一个 **`kwifi-lite`**：去掉隐身与 TTL 改写，只保留热点 + 限速 +
+2. 如果被拒，可以做一个 **`kitewifi-lite`**：去掉隐身与 TTL 改写，只保留热点 + 限速 +
    优先级 + 黑名单，用这个分支去申请。隐身作为可选模块单独发布（不带签名）。
 3. 或者干脆走路线 B，自己买证书——CA 只审你的身份，不审软件用途。
 
@@ -110,8 +110,8 @@ CA 电话核实 → 1–5 个工作日签发 → 拿到 **UKey** 或 **云签名
 
 ```powershell
 # 装上 UKey 驱动 + 证书后，signtool 会自动找到它
-signtool sign /a /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 .\kwifi.exe
-signtool verify /pa /v .\kwifi.exe
+signtool sign /a /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 .\kitewifi.exe
+signtool verify /pa /v .\kitewifi.exe
 ```
 
 `signtool.exe` 来自 Windows SDK（Visual Studio 生成工具里勾选 "Windows SDK Signing Tools"）。
@@ -151,7 +151,7 @@ SmartScreen 的判定依据是**这个文件的下载/安装声誉**，不是签
 ## 六、验证签名（给用户看）
 
 ```powershell
-Get-AuthenticodeSignature .\kwifi.exe | Format-List Status, SignerCertificate
+Get-AuthenticodeSignature .\kitewifi.exe | Format-List Status, SignerCertificate
 ```
 
 或右键 exe → 属性 → 数字签名。
@@ -195,7 +195,7 @@ Get-AuthenticodeSignature .\kwifi.exe | Format-List Status, SignerCertificate
 
 ### 9.1 启动不再请求提权（已实现）
 
-以前双击 `kwifi.exe` 就会弹 UAC。现在改成**按需提权**：
+以前双击 `kitewifi.exe` 就会弹 UAC。现在改成**按需提权**：
 
 | 操作 | 需要管理员 | 是否弹 UAC |
 |---|---|---|
@@ -212,9 +212,9 @@ Windows 的 UAC 只在**创建**高权限计划任务的瞬间问一次，之后
 直接以管理员身份启动，**再也不弹**。程序内置了这个功能：
 
 ```powershell
-kwifi.exe --install-task     # 装一次（会弹一次 UAC）
-kwifi.exe --task-status      # 查询
-kwifi.exe --remove-task      # 卸载
+kitewifi.exe --install-task     # 装一次（会弹一次 UAC）
+kitewifi.exe --task-status      # 查询
+kitewifi.exe --remove-task      # 卸载
 ```
 
 或直接在界面里操作（`/api/task`）。装上之后：

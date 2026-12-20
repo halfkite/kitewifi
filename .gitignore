@@ -1,7 +1,10 @@
-# only the sources belong in git; kwifi.exe comes out of native\build.ps1
+# only the sources belong in git; kitewifi.exe comes out of native\build.ps1
 
 # build output
+/kitewifi.exe
+/kitewifi-setup.exe
 /kwifi.exe
+/kwifi-setup.exe
 /native/*.o
 /native/*.obj
 /native/*.pdb

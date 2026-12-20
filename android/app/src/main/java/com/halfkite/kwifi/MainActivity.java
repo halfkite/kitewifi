@@ -210,7 +210,7 @@ public final class MainActivity extends Activity implements HotspotEngine.Listen
         bdlp.rightMargin = dp(8);
         topbar.addView(brandDot, bdlp);
 
-        TextView brandTitle = UiFactory.title(this, "kwifi", palette, 17);
+        TextView brandTitle = UiFactory.title(this, "kitewifi", palette, 17);
         topbar.addView(brandTitle);
 
         TextView verBadge = UiFactory.badge(this, BuildConfig.VERSION_NAME, palette.panel, palette.text2);
@@ -767,7 +767,7 @@ public final class MainActivity extends Activity implements HotspotEngine.Listen
             if (!priv.isShizukuAvailable()) {
                 toast("未检测到运行中的 Shizuku 服务");
             } else if (!priv.requestShizukuPermission()) {
-                toast("请在 Shizuku 应用中手动授予 kwifi 权限");
+                toast("请在 Shizuku 应用中手动授予 kitewifi 权限");
             } else {
                 toast("已发起 Shizuku 授权请求");
             }

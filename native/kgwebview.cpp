@@ -1,5 +1,5 @@
 /*
- * kgwebview.cpp - the interface window of kwifi.
+ * kgwebview.cpp - the interface window of kitewifi.
  *
  * The UI is a web page, but it must not be shown in a browser: this host owns a
  * normal Win32 window and renders the page with the WebView2 control that ships
@@ -132,6 +132,28 @@ private:
     LONG refs_;
 };
 
+__CRT_UUID_DECL(ICoreWebView2WebMessageReceivedEventHandler,
+                0x57213f19, 0x00e6, 0x49fa, 0x8e, 0x07, 0x89, 0x8e, 0xa0, 0x1e, 0xcb, 0xd2)
+extern std::wstring campus_message(const std::wstring& input);
+
+class CampusHandler : public Handler<ICoreWebView2WebMessageReceivedEventHandler>
+{
+public:
+    HRESULT STDMETHODCALLTYPE Invoke(ICoreWebView2* sender, ICoreWebView2WebMessageReceivedEventArgs* args) override
+    {
+        LPWSTR source=nullptr, message=nullptr;
+        if (SUCCEEDED(args->get_Source(&source)) && source && g_url==source &&
+            SUCCEEDED(args->TryGetWebMessageAsString(&message)) && message && wcslen(message)<16384) {
+            auto reply=campus_message(message);
+            SecureZeroMemory(message,wcslen(message)*sizeof(wchar_t));
+            if (!reply.empty()) sender->PostWebMessageAsJson(reply.c_str());
+        }
+        CoTaskMemFree(message);
+        CoTaskMemFree(source);
+        return S_OK;
+    }
+};
+
 class ControllerHandler : public Handler<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>
 {
 public:
@@ -171,10 +193,14 @@ public:
                 L"div{text-align:center;line-height:1.8}h3{font-weight:600;color:#101828;margin:0 0 6px}"
                 L"p{margin:4px 0;font-size:13px}"
                 L"code{background:#E4E7EC;color:#101828;padding:2px 8px;border-radius:6px;font-size:12px}"
-                L"</style></head><body><div><h3>正在连接 kwifi 服务…</h3>"
+                L"</style></head><body><div><h3>正在连接 kitewifi 服务…</h3>"
                 L"<p>如果一直停在这里，说明本地服务没有启动。</p>"
                 L"<p><code>" + g_url + L"</code></p></div></body></html>";
             g_webview->NavigateToString(placeholder.c_str());
+            auto* campus=new CampusHandler();
+            EventRegistrationToken token{};
+            g_webview->add_WebMessageReceived(campus,&token);
+            campus->Release();
             g_webview->Navigate(g_url.c_str());
         }
 
@@ -298,7 +324,7 @@ __declspec(dllexport) HWND kg_webview_open(HINSTANCE inst, const wchar_t *url,
     g_failed = false;
     g_retriedFresh = false;
     g_lastError = S_OK;
-    g_statusMsg = L"正在加载 kwifi 界面…";
+    g_statusMsg = L"正在加载 kitewifi 界面…";
 
     if (!g_bgBrush) {
         g_bgBrush = CreateSolidBrush(RGB(0xF5, 0xF6, 0xF8));
@@ -328,7 +354,7 @@ __declspec(dllexport) HWND kg_webview_open(HINSTANCE inst, const wchar_t *url,
     int x = work.left + ((work.right - work.left) - w) / 2;
     int y = work.top + ((work.bottom - work.top) - h) / 2;
 
-    g_hwnd = CreateWindowExW(0, wc.lpszClassName, L"kwifi",
+    g_hwnd = CreateWindowExW(0, wc.lpszClassName, L"kitewifi",
                              WS_OVERLAPPEDWINDOW,
                              x, y, w, h, NULL, NULL, inst, NULL);
     if (!g_hwnd) return NULL;
@@ -338,7 +364,7 @@ __declspec(dllexport) HWND kg_webview_open(HINSTANCE inst, const wchar_t *url,
 
     if (!init_webview(dllPath, userDataDir)) {
         set_status_text(L"找不到 WebView2Loader.dll，无法显示界面。");
-        MessageBoxW(g_hwnd, L"找不到 WebView2Loader.dll，无法显示界面。", L"kwifi",
+        MessageBoxW(g_hwnd, L"找不到 WebView2Loader.dll，无法显示界面。", L"kitewifi",
                     MB_ICONERROR | MB_OK);
     }
     return g_hwnd;

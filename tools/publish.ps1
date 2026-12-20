@@ -1,4 +1,4 @@
-# Publish kwifi to GitHub in one shot.
+# Publish kitewifi to GitHub in one shot.
 #
 # Run this in PowerShell on a machine that can reach github.com:
 #
@@ -13,7 +13,7 @@
 # Re-running is safe: an existing repository, remote or tag is detected and skipped.
 
 param(
-  [string]$Repo = 'kwifi',
+  [string]$Repo = 'kitewifi',
   [string]$Tag = '',
   [string]$Proxy = 'http://127.0.0.1:7897',
   [switch]$SkipTag
@@ -125,7 +125,7 @@ if (-not $SkipTag) {
   if ($has -contains $Tag) {
     Ok 'tag already exists locally'
   } else {
-    & git tag -a $Tag -m "kwifi $Tag"
+    & git tag -a $Tag -m "kitewifi $Tag"
     Ok 'tag created'
   }
   & git push origin $Tag 2>&1 | Select-Object -Last 3

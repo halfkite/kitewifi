@@ -1,11 +1,11 @@
-# Show the Authenticode state of kwifi.exe in a form users can paste into an
+# Show the Authenticode state of kitewifi.exe in a form users can paste into an
 # issue: signature status, signer, timestamp, and the file hash.
 #
 #   powershell -ExecutionPolicy Bypass -File tools\verify-signature.ps1
-#   powershell -ExecutionPolicy Bypass -File tools\verify-signature.ps1 -Path .\kwifi.exe
+#   powershell -ExecutionPolicy Bypass -File tools\verify-signature.ps1 -Path .\kitewifi.exe
 
 param(
-  [string]$Path = (Join-Path (Split-Path $PSScriptRoot -Parent) 'kwifi.exe')
+  [string]$Path = (Join-Path (Split-Path $PSScriptRoot -Parent) 'kitewifi.exe')
 )
 
 $ErrorActionPreference = 'Stop'

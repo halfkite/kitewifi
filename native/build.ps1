@@ -1,7 +1,7 @@
-# Build kwifi.exe: native shell + embedded UI + backend (no Node runtime).
+# Build kitewifi.exe: native shell + embedded UI + backend (no Node runtime).
 #
-#   kwifi.exe   - tray, WebView2 window and the HTTP backend
-#   ttlfix.exe  - data plane helper (embedded into kwifi.exe as well)
+#   kitewifi.exe   - tray, WebView2 window and the HTTP backend
+#   ttlfix.exe  - data plane helper (embedded into kitewifi.exe as well)
 #
 # Every build is also archived under builds\<timestamp>-<version>\ so older
 # binaries can be compared or rolled back without rebuilding.
@@ -9,7 +9,7 @@
 # Requires zig in PATH. Usage:
 #   powershell -ExecutionPolicy Bypass -File native\build.ps1
 #   ... -NoArchive        skip the archive folder
-#   ... -ArchiveRoot D:\kwifi-builds    archive somewhere else
+#   ... -ArchiveRoot D:\kitewifi-builds    archive somewhere else
 
 param(
   [string]$Version = '',
@@ -17,6 +17,7 @@ param(
   [switch]$RebuildHelper,
   # where to keep the per-build copies; defaults to <repo>\builds
   [string]$ArchiveRoot = '',
+  [switch]$ArchiveOnly,
   [switch]$NoArchive
 )
 $ErrorActionPreference = 'Stop'
@@ -44,8 +45,10 @@ if (-not (Get-Command zig -ErrorAction SilentlyContinue)) {
   throw 'zig not found in PATH (https://ziglang.org/download/)'
 }
 
-$stagePath = Join-Path ([System.IO.Path]::GetTempPath()) "kwifi-stage-$PID.exe"
-$exePath = Join-Path $root 'kwifi.exe'
+$stagePath = Join-Path ([System.IO.Path]::GetTempPath()) "kitewifi-stage-$PID.exe"
+$setupStagePath = Join-Path ([System.IO.Path]::GetTempPath()) "kitewifi-setup-stage-$PID.exe"
+$exePath = Join-Path $root 'kitewifi.exe'
+$setupExePath = Join-Path $root 'kitewifi-setup.exe'
 Push-Location $PSScriptRoot
 try {
   if ($RebuildHelper -or -not (Test-Path (Join-Path $PSScriptRoot 'win\ttlfix.exe'))) {
@@ -62,7 +65,7 @@ try {
   & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'gen-embedded.ps1')
   if ($LASTEXITCODE -ne 0) { throw 'embedded.h generation failed' }
 
-  Write-Host '==> kwifi.exe'
+  Write-Host '==> kitewifi.exe'
   zig cc -target x86_64-windows-gnu -O2 -Wall -municode -c kwifi.c -o kwifi.o
   if ($LASTEXITCODE -ne 0) { throw "kwifi.c compile failed (exit $LASTEXITCODE)" }
 
@@ -75,12 +78,15 @@ try {
   zig cc -target x86_64-windows-gnu -O2 -Wall -municode -c server.c -o server.o
   if ($LASTEXITCODE -ne 0) { throw "server.c compile failed (exit $LASTEXITCODE)" }
 
+  zig c++ -target x86_64-windows-gnu -std=c++17 -O2 -Wall -c campus.cpp -o campus.o
+  if ($LASTEXITCODE -ne 0) { throw "campus.cpp compile failed (exit $LASTEXITCODE)" }
+
   zig c++ -target x86_64-windows-gnu -O2 -Wno-nullability-completeness -I wv2shim -c kgwebview.cpp -o kgwebview.o
   if ($LASTEXITCODE -ne 0) { throw "kgwebview.cpp compile failed (exit $LASTEXITCODE)" }
 
-  zig c++ -target x86_64-windows-gnu -O2 -municode -o $stagePath kwifi.o autostart.o devid.o server.o kgwebview.o `
-    -lws2_32 -lshell32 -luser32 -lgdi32 -lole32 -loleaut32 -ladvapi32
-  if ($LASTEXITCODE -ne 0) { throw "kwifi link failed (exit $LASTEXITCODE)" }
+  zig c++ -target x86_64-windows-gnu -O2 -municode -o $stagePath kwifi.o autostart.o devid.o server.o kgwebview.o campus.o `
+    -lws2_32 -lshell32 -luser32 -lgdi32 -lole32 -loleaut32 -ladvapi32 -lwinhttp -liphlpapi -lwlanapi -lbcrypt
+  if ($LASTEXITCODE -ne 0) { throw "kitewifi link failed (exit $LASTEXITCODE)" }
 
   Write-Host '==> resources'
   # always rebuild: a stale respatch.exe silently keeps the old version strings
@@ -89,7 +95,7 @@ try {
   if (-not (Test-Path (Join-Path $PSScriptRoot 'app.ico'))) {
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'gen-icon.ps1')
   }
-  & (Join-Path $PSScriptRoot 'respatch.exe') $stagePath (Join-Path $PSScriptRoot 'app.manifest') (Join-Path $PSScriptRoot 'app.ico') $Version 'kwifi hotspot console'
+  & (Join-Path $PSScriptRoot 'respatch.exe') $stagePath (Join-Path $PSScriptRoot 'app.manifest') (Join-Path $PSScriptRoot 'app.ico') $Version 'kitewifi hotspot console'
   if ($LASTEXITCODE -ne 0) { throw "resource patch failed (exit $LASTEXITCODE)" }
 
   $bytes = [System.IO.File]::ReadAllBytes($stagePath)
@@ -101,18 +107,37 @@ try {
     Write-Host '    subsystem -> windows (no console window)'
   }
 
+  Write-Host '==> kitewifi-setup.exe'
+  zig cc -target x86_64-windows-gnu -O2 -Wall -municode -o $setupStagePath setup.c `
+    -luser32 -lgdi32 -lshell32 -lole32 -luuid -ladvapi32 -lcomctl32
+  if ($LASTEXITCODE -ne 0) { throw "setup.c build failed (exit $LASTEXITCODE)" }
+  & (Join-Path $PSScriptRoot 'respatch.exe') $setupStagePath (Join-Path $PSScriptRoot 'setup.manifest') (Join-Path $PSScriptRoot 'app.ico') $Version 'kitewifi installer' $stagePath
+  if ($LASTEXITCODE -ne 0) { throw "setup resource patch failed (exit $LASTEXITCODE)" }
+
+  $sbytes = [System.IO.File]::ReadAllBytes($setupStagePath)
+  $speOff = [BitConverter]::ToInt32($sbytes, 0x3C) + 24 + 68
+  if ([BitConverter]::ToUInt16($sbytes, $speOff) -ne 2) {
+    $sbytes[$speOff] = 2
+    $sbytes[$speOff + 1] = 0
+    [System.IO.File]::WriteAllBytes($setupStagePath, $sbytes)
+  }
+
   # ---------------------------------------------------------------- archive
   $archived = $null
+  $archivedSetup = $null
   if (-not $NoArchive) {
     if (-not $ArchiveRoot) { $ArchiveRoot = Join-Path $root 'builds' }
     $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
     $dir = Join-Path $ArchiveRoot "$stamp-$displayVersion"
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
 
-    $archived = Join-Path $dir 'kwifi.exe'
+    $archived = Join-Path $dir 'kitewifi.exe'
+    $archivedSetup = Join-Path $dir 'kitewifi-setup.exe'
     Copy-Item $stagePath $archived -Force
+    Copy-Item $setupStagePath $archivedSetup -Force
 
     $hash = (Get-FileHash $archived -Algorithm SHA256).Hash.ToLower()
+    $shash = (Get-FileHash $archivedSetup -Algorithm SHA256).Hash.ToLower()
     $commit = ''
     try { $commit = (& git -C $root rev-parse --short HEAD 2>$null) } catch { }
     if (-not $commit) { $commit = '(no git)' }
@@ -122,30 +147,45 @@ try {
     } catch { }
 
     $lines = @(
-      "version : $displayVersion",
-      "built   : $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')",
-      "commit  : $commit$dirty",
-      "size    : $((Get-Item $archived).Length) bytes",
-      "sha256  : $hash"
+      "version      : $displayVersion",
+      "built        : $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')",
+      "commit       : $commit$dirty",
+      "size         : $((Get-Item $archived).Length) bytes",
+      "sha256       : $hash",
+      "setup_size   : $((Get-Item $archivedSetup).Length) bytes",
+      "setup_sha256 : $shash"
     )
     $lines | Set-Content (Join-Path $dir 'build.txt') -Encoding UTF8
     Write-Host "==> archived"
     Write-Host "    $dir"
   }
 
+  if ($ArchiveOnly -and $archived) {
+    Get-Item $archived, $archivedSetup
+    return
+  }
   try {
     Copy-Item $stagePath $exePath -Force
   } catch {
     if ($NoArchive) { throw }
     Write-Warning "could not overwrite $exePath (running?); archived build is ready at $archived"
   }
+  try {
+    Copy-Item $setupStagePath $setupExePath -Force
+  } catch {
+    if ($NoArchive) { throw }
+    Write-Warning "could not overwrite $setupExePath (running?); archived setup is ready at $archivedSetup"
+  }
 
   $outItems = @()
   if ($archived -and (Test-Path $archived)) { $outItems += Get-Item $archived }
+  if ($archivedSetup -and (Test-Path $archivedSetup)) { $outItems += Get-Item $archivedSetup }
   if (Test-Path $exePath) { $outItems += Get-Item $exePath }
+  if (Test-Path $setupExePath) { $outItems += Get-Item $setupExePath }
   $outItems += Get-Item (Join-Path $PSScriptRoot 'win\ttlfix.exe')
   $outItems | Select-Object FullName, @{n = 'KB'; e = { [math]::Round($_.Length / 1KB) } }
 } finally {
   Remove-Item $stagePath -Force -ErrorAction SilentlyContinue
+  Remove-Item $setupStagePath -Force -ErrorAction SilentlyContinue
   Pop-Location
 }

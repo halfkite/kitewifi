@@ -19,7 +19,7 @@ public final class Models {
     }
 
     public static final class HotspotConfig {
-        public String ssid = "kwifi";
+        public String ssid = "kitewifi";
         public String password = "";
         public String band = "auto"; // "auto", "2.4", "5"
         public double totalMbps = 0; // 0 = auto

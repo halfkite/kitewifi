@@ -1,5 +1,5 @@
 /*
- * respatch.c - give kwifi.exe a proper Windows identity.
+ * respatch.c - give kitewifi.exe a proper Windows identity.
  *
  * The MinGW-flavoured linker cannot consume .res files, so this tool writes the
  * resources that make the program look like a real application instead of an
@@ -117,7 +117,7 @@ static DWORD parse_version(const char *text)
            ((DWORD)(c & 0xff) << 8) | (DWORD)(d & 0xff);
 }
 
-static buf build_version(const char *version, const wchar_t *desc)
+static buf build_version(const char *version, const wchar_t *desc, int installer)
 {
     wchar_t wver[64] = {0};
     MultiByteToWideChar(CP_UTF8, 0, version, -1, wver, 64);
@@ -129,22 +129,22 @@ static buf build_version(const char *version, const wchar_t *desc)
     ZeroMemory(&fixed, sizeof(fixed));
     ZeroMemory(&root, sizeof(root));
 
-    b_string(&stringsZh, L"CompanyName", L"kwifi");
+    b_string(&stringsZh, L"CompanyName", L"kitewifi");
     b_string(&stringsZh, L"FileDescription", desc);
     b_string(&stringsZh, L"FileVersion", wver);
-    b_string(&stringsZh, L"InternalName", L"kwifi");
+    b_string(&stringsZh, L"InternalName", installer ? L"kitewifi-setup" : L"kitewifi");
     b_string(&stringsZh, L"LegalCopyright", L"MIT License");
-    b_string(&stringsZh, L"OriginalFilename", L"kwifi.exe");
-    b_string(&stringsZh, L"ProductName", L"kwifi");
+    b_string(&stringsZh, L"OriginalFilename", installer ? L"kitewifi-setup.exe" : L"kitewifi.exe");
+    b_string(&stringsZh, L"ProductName", L"kitewifi");
     b_string(&stringsZh, L"ProductVersion", wver);
 
-    b_string(&stringsEn, L"CompanyName", L"kwifi");
-    b_string(&stringsEn, L"FileDescription", L"kwifi hotspot console");
+    b_string(&stringsEn, L"CompanyName", L"kitewifi");
+    b_string(&stringsEn, L"FileDescription", desc);
     b_string(&stringsEn, L"FileVersion", wver);
-    b_string(&stringsEn, L"InternalName", L"kwifi");
+    b_string(&stringsEn, L"InternalName", installer ? L"kitewifi-setup" : L"kitewifi");
     b_string(&stringsEn, L"LegalCopyright", L"MIT License");
-    b_string(&stringsEn, L"OriginalFilename", L"kwifi.exe");
-    b_string(&stringsEn, L"ProductName", L"kwifi");
+    b_string(&stringsEn, L"OriginalFilename", installer ? L"kitewifi-setup.exe" : L"kitewifi.exe");
+    b_string(&stringsEn, L"ProductName", L"kitewifi");
     b_string(&stringsEn, L"ProductVersion", wver);
 
     b_block(&fileInfo, L"080404b0", &stringsZh);
@@ -255,12 +255,13 @@ int wmain(int argc, wchar_t **argv)
 
     const wchar_t *exePath = argv[1];
     const wchar_t *manifestPath = argv[2];
-    const wchar_t *iconPath = argc > 3 ? argv[3] : NULL;
+    const wchar_t *iconPath = (argc > 3 && argv[3][0]) ? argv[3] : NULL;
     char version[32] = "0.6.0.0";
-    if (argc > 4) WideCharToMultiByte(CP_UTF8, 0, argv[4], -1, version, sizeof(version), NULL, NULL);
+    if (argc > 4 && argv[4][0]) WideCharToMultiByte(CP_UTF8, 0, argv[4], -1, version, sizeof(version), NULL, NULL);
 
-    wchar_t desc[128] = L"kwifi \x70ed\x70b9\x63a7\x5236\x53f0";
-    if (argc > 5) lstrcpynW(desc, argv[5], 128);
+    wchar_t desc[128] = L"kitewifi \x70ed\x70b9\x63a7\x5236\x53f0";
+    if (argc > 5 && argv[5][0]) lstrcpynW(desc, argv[5], 128);
+    const wchar_t *payloadPath = (argc > 6 && argv[6][0]) ? argv[6] : NULL;
 
     DWORD manifestSize = 0;
     unsigned char *manifest = read_file(manifestPath, &manifestSize);
@@ -286,7 +287,7 @@ int wmain(int argc, wchar_t **argv)
         fwprintf(stderr, L"manifest update failed (%lu)\n", (unsigned long)GetLastError());
     }
 
-    buf ver = build_version(version, desc);
+    buf ver = build_version(version, desc, payloadPath != NULL);
     if (UpdateResourceW(upd, MAKEINTRESOURCEW(16), MAKEINTRESOURCEW(1),
                         LANG_NEUTRAL_ZH, ver.p, (DWORD)ver.len)) {
         ok++;
@@ -305,12 +306,35 @@ int wmain(int argc, wchar_t **argv)
         }
     }
 
+    unsigned char *payload = NULL;
+    if (payloadPath) {
+        DWORD payloadSize = 0;
+        payload = read_file(payloadPath, &payloadSize);
+        if (!payload || payloadSize == 0) {
+            fwprintf(stderr, L"cannot read payload %ls\n", payloadPath);
+            free(payload);
+            free(manifest);
+            return 1;
+        }
+        if (UpdateResourceW(upd, MAKEINTRESOURCEW(10), MAKEINTRESOURCEW(101),
+                            LANG_NEUTRAL_ZH, payload, payloadSize)) {
+            ok++;
+        } else {
+            fwprintf(stderr, L"payload update failed (%lu)\n", (unsigned long)GetLastError());
+            free(payload);
+            free(manifest);
+            return 1;
+        }
+    }
+
     if (!EndUpdateResourceW(upd, FALSE)) {
         fwprintf(stderr, L"EndUpdateResource failed (%lu)\n", (unsigned long)GetLastError());
+        free(payload);
         free(manifest);
         return 1;
     }
 
+    free(payload);
     free(manifest);
     wprintf(L"resources attached: %d\n", ok);
     return ok >= 2 ? 0 : 1;

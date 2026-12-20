@@ -4,7 +4,7 @@
 #       list every archived build, newest first
 #
 #   powershell -ExecutionPolicy Bypass -File tools\builds.ps1 -Restore 20261118-145023
-#       copy that build back to kwifi.exe in the repository root
+#       copy that build back to kitewifi.exe in the repository root
 #
 #   powershell -ExecutionPolicy Bypass -File tools\builds.ps1 -Prune 20
 #       keep the newest 20 archives and delete the rest
@@ -42,17 +42,18 @@ if ($Restore) {
   $match = $builds | Where-Object { $_.Name -like "$Restore*" } | Select-Object -First 1
   if (-not $match) { throw "no build matching '$Restore'" }
 
-  $src = Join-Path $match.FullName 'kwifi.exe'
-  if (-not (Test-Path $src)) { throw "that archive has no kwifi.exe: $($match.FullName)" }
+  $src = Join-Path $match.FullName 'kitewifi.exe'
+  if (-not (Test-Path $src)) { $src = Join-Path $match.FullName 'kwifi.exe' }
+  if (-not (Test-Path $src)) { throw "that archive has no kitewifi.exe: $($match.FullName)" }
 
-  $dst = Join-Path $root 'kwifi.exe'
+  $dst = Join-Path $root 'kitewifi.exe'
   try {
     Copy-Item $src $dst -Force -ErrorAction Stop
   } catch {
     # the running program holds its own exe; do not leave the user stuck
-    $alt = Join-Path $root "kwifi-$($match.Name).exe"
+    $alt = Join-Path $root "kitewifi-$($match.Name).exe"
     Copy-Item $src $alt -Force
-    Write-Host "kwifi.exe is in use (close the program first)."
+    Write-Host "kitewifi.exe is in use (close the program first)."
     Write-Host "copied to $alt instead"
     return
   }
@@ -74,7 +75,8 @@ $rows = foreach ($b in $builds) {
       if ($i -gt 0) { $map[$line.Substring(0, $i).Trim()] = $line.Substring($i + 1).Trim() }
     }
   }
-  $exe = Join-Path $b.FullName 'kwifi.exe'
+  $exe = Join-Path $b.FullName 'kitewifi.exe'
+  if (-not (Test-Path $exe)) { $exe = Join-Path $b.FullName 'kwifi.exe' }
   [pscustomobject]@{
     build  = $b.Name
     version = $map['version']

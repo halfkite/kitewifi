@@ -1,11 +1,11 @@
 /*
- * server.c - the kwifi backend.
+ * server.c - the kitewifi backend.
  *
  * Replaces the former Node.js service: a small HTTP server on 127.0.0.1 that
  * serves the embedded UI, keeps device state and drives ps\net.ps1 (which does
  * the actual Windows work) plus the WinDivert data plane.
  *
- * Everything is embedded in kwifi.exe; only data files are written to disk.
+ * Everything is embedded in kitewifi.exe; only data files are written to disk.
  */
 
 #define WIN32_LEAN_AND_MEAN
@@ -119,108 +119,7 @@ static void sb_json_str(sb *b, const char *s)
     sb_putc(b, '"');
 }
 
-/* ---------------- tiny JSON scanning ---------------- */
-
-static const char *j_skip_ws(const char *p)
-{
-    while (p && (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n')) p++;
-    return p;
-}
-
-/* returns pointer just past the value that starts at p */
-static const char *j_skip_value(const char *p)
-{
-    p = j_skip_ws(p);
-    if (!p) return NULL;
-    if (*p == '"') {
-        p++;
-        while (*p) {
-            if (*p == '\\' && p[1]) p += 2;
-            else if (*p == '"') return p + 1;
-            else p++;
-        }
-        return p;
-    }
-    if (*p == '{' || *p == '[') {
-        char open = *p, close = (open == '{') ? '}' : ']';
-        int depth = 0;
-        int instr = 0;
-        while (*p) {
-            if (instr) {
-                if (*p == '\\' && p[1]) p += 2;
-                else { if (*p == '"') instr = 0; p++; }
-                continue;
-            }
-            if (*p == '"') instr = 1;
-            else if (*p == open) depth++;
-            else if (*p == close) { depth--; if (depth == 0) return p + 1; }
-            p++;
-        }
-        return p;
-    }
-    while (*p && *p != ',' && *p != '}' && *p != ']') p++;
-    return p;
-}
-
-/* find "key" at the top level of the object text; returns value start */
-static const char *j_find(const char *obj, const char *key, const char **end)
-{
-    if (!obj) return NULL;
-    const char *p = j_skip_ws(obj);
-    if (*p != '{') return NULL;
-    p++;
-    size_t klen = strlen(key);
-    while (*p) {
-        p = j_skip_ws(p);
-        if (*p == '}') return NULL;
-        if (*p != '"') return NULL;
-        const char *ks = p + 1;
-        const char *ke = j_skip_value(p);        /* just past the closing quote */
-        size_t got = (size_t)((ke - 1) - ks);
-        p = j_skip_ws(ke);
-        if (*p == ':') p++;
-        const char *vs = j_skip_ws(p);
-        const char *ve = j_skip_value(vs);
-        if (got == klen && _strnicmp(ks, key, klen) == 0) {
-            if (end) *end = ve;
-            return vs;
-        }
-        p = j_skip_ws(ve);
-        if (*p == ',') p++;
-    }
-    return NULL;
-}
-
-static void j_get_str(const char *obj, const char *key, char *out, size_t cch)
-{
-    out[0] = 0;
-    const char *end = NULL;
-    const char *v = j_find(obj, key, &end);
-    if (!v || *v != '"') return;
-    v++;
-    size_t i = 0;
-    while (*v && *v != '"' && i + 1 < cch) {
-        if (*v == '\\' && v[1]) {
-            v++;
-            if (*v == 'n') out[i++] = '\n';
-            else if (*v == 't') out[i++] = '\t';
-            else if (*v == 'r') out[i++] = '\r';
-            else out[i++] = *v;
-            v++;
-        } else {
-            out[i++] = *v++;
-        }
-    }
-    out[i] = 0;
-}
-
-static int j_get_int(const char *obj, const char *key, int dflt)
-{
-    const char *v = j_find(obj, key, NULL);
-    if (!v) return dflt;
-    return atoi(v);
-}
-
+#include "json_scan.h"
 static double j_get_num(const char *obj, const char *key, double dflt)
 {
     const char *v = j_find(obj, key, NULL);
@@ -256,6 +155,7 @@ typedef struct {
     char ssid[64];
     char password[64];
     char band[8];
+    char driverMirror[256];
     int autoStart;
     int autoHotspot;      /* start the hotspot automatically after boot */
     int offlineHotspot;   /* allow starting local hotspot without internet */
@@ -467,7 +367,7 @@ static void dev_save(void)
 static void cfg_load(void)
 {
     ZeroMemory(&S.cfg, sizeof(S.cfg));
-    lstrcpynA(S.cfg.ssid, "Kwifi", sizeof(S.cfg.ssid));
+    lstrcpynA(S.cfg.ssid, "kitewifi", sizeof(S.cfg.ssid));
     lstrcpynA(S.cfg.password, "redianwifi", sizeof(S.cfg.password));
     lstrcpynA(S.cfg.band, "auto", sizeof(S.cfg.band));
     S.cfg.offlineHotspot = 1;
@@ -489,6 +389,7 @@ static void cfg_load(void)
         j_get_str(buf, "ssid", S.cfg.ssid, sizeof(S.cfg.ssid));
         j_get_str(buf, "password", S.cfg.password, sizeof(S.cfg.password));
         j_get_str(buf, "band", S.cfg.band, sizeof(S.cfg.band));
+        j_get_str(buf, "driverMirror", S.cfg.driverMirror, sizeof(S.cfg.driverMirror));
         S.cfg.autoStart = j_get_bool(buf, "autoStart", 0);
         S.cfg.autoHotspot = j_get_bool(buf, "autoHotspot", 0);
         S.cfg.offlineHotspot = j_get_bool(buf, "offlineHotspot", 1);
@@ -513,6 +414,7 @@ static void cfg_save(void)
     sb_puts(&b, "{\"ssid\":"); sb_json_str(&b, S.cfg.ssid);
     sb_puts(&b, ",\"password\":"); sb_json_str(&b, S.cfg.password);
     sb_puts(&b, ",\"band\":"); sb_json_str(&b, S.cfg.band);
+    sb_puts(&b, ",\"driverMirror\":"); sb_json_str(&b, S.cfg.driverMirror);
     sb_putf(&b, ",\"autoStart\":%s,\"autoHotspot\":%s,\"offlineHotspot\":%s,\"totalMbps\":%d,\"hostPrio\":%d",
             S.cfg.autoStart ? "true" : "false",
             S.cfg.autoHotspot ? "true" : "false",
@@ -1347,6 +1249,7 @@ static void build_status(sb *b)
     sb_puts(b, ",\"config\":{\"ssid\":"); sb_json_str(b, S.cfg.ssid);
     sb_puts(b, ",\"password\":"); sb_json_str(b, S.cfg.password);
     sb_puts(b, ",\"band\":"); sb_json_str(b, S.cfg.band);
+    sb_puts(b, ",\"driverMirror\":"); sb_json_str(b, S.cfg.driverMirror);
     sb_putf(b, ",\"autoStart\":%s,\"autoHotspot\":%s,\"offlineHotspot\":%s,\"totalMbps\":%d,\"hostPrio\":%d",
             S.cfg.autoStart ? "true" : "false",
             S.cfg.autoHotspot ? "true" : "false",
@@ -1467,13 +1370,17 @@ static void api_events(SOCKET s)
 static void api_config(SOCKET s, const char *body)
 {
     if (body && *body == '{') {
-        char v[64];
+        char v[256];
         j_get_str(body, "ssid", v, sizeof(v));
         if (v[0]) lstrcpynA(S.cfg.ssid, v, sizeof(S.cfg.ssid));
         j_get_str(body, "password", v, sizeof(v));
         if (v[0]) lstrcpynA(S.cfg.password, v, sizeof(S.cfg.password));
         j_get_str(body, "band", v, sizeof(v));
         if (v[0]) lstrcpynA(S.cfg.band, v, sizeof(S.cfg.band));
+        if (j_find(body, "driverMirror", NULL)) {
+            j_get_str(body, "driverMirror", v, sizeof(v));
+            lstrcpynA(S.cfg.driverMirror, v, sizeof(S.cfg.driverMirror));
+        }
         if (j_find(body, "autoHotspot", NULL)) S.cfg.autoHotspot = j_get_bool(body, "autoHotspot", 0);
         if (j_find(body, "offlineHotspot", NULL)) S.cfg.offlineHotspot = j_get_bool(body, "offlineHotspot", 1);
         cfg_save();
@@ -1483,6 +1390,7 @@ static void api_config(SOCKET s, const char *body)
     sb_puts(&b, "{\"ok\":true,\"data\":{\"ssid\":"); sb_json_str(&b, S.cfg.ssid);
     sb_puts(&b, ",\"password\":"); sb_json_str(&b, S.cfg.password);
     sb_puts(&b, ",\"band\":"); sb_json_str(&b, S.cfg.band);
+    sb_puts(&b, ",\"driverMirror\":"); sb_json_str(&b, S.cfg.driverMirror);
     sb_putf(&b, ",\"autoStart\":%s,\"autoHotspot\":%s,\"offlineHotspot\":%s,\"totalMbps\":%d,\"hostPrio\":%d,\"stealth\":{\"ipv6\":%s,\"multicast\":%s,\"ttl\":%s}}}",
             S.cfg.autoStart ? "true" : "false",
             S.cfg.autoHotspot ? "true" : "false",
@@ -1508,8 +1416,157 @@ static void ps_passthrough(SOCKET s, const char *args, int prio, int timeoutMs)
     ps_free(j);
 }
 
+int kwifi_campus_hotspot(void);
+static volatile LONG hotspotChange;
+static volatile LONG networkBusy;
+
+/* run ps\tools.ps1 on the caller thread so driver/diagnostic jobs never block hotspot polling */
+static void run_tools(SOCKET s, const char *action, const char *jsonBody, int timeoutMs)
+{
+    int changing = !strcmp(action,"driver-install") || !strcmp(action,"driver-rollback");
+    LONG generation = hotspotChange;
+    int restore = changing && S.active && j_get_bool(jsonBody, "restoreHotspot", 1);
+    wchar_t scriptPath[MAX_PATH * 2];
+    _snwprintf(scriptPath, MAX_PATH * 2, L"%s\\tools.ps1", g_dataDir);
+
+    wchar_t tmpIn[MAX_PATH * 2] = {0};
+    if (jsonBody && jsonBody[0] == '{') {
+        _snwprintf(tmpIn, MAX_PATH * 2, L"%s\\tmp-tools-%lu-%lu.json",
+                   g_dataDir, (unsigned long)GetTickCount(), (unsigned long)GetCurrentThreadId());
+        HANDLE hf = CreateFileW(tmpIn, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+        if (hf != INVALID_HANDLE_VALUE) {
+            DWORD w = 0;
+            WriteFile(hf, jsonBody, (DWORD)strlen(jsonBody), &w, NULL);
+            CloseHandle(hf);
+        } else {
+            tmpIn[0] = 0;
+        }
+    }
+
+    wchar_t cmd[4096];
+    if (tmpIn[0]) {
+        _snwprintf(cmd, 4096,
+                   L"powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"%s\" -Action %hs -DataDir \"%s\" -InputFile \"%s\"",
+                   scriptPath, action, g_dataDir, tmpIn);
+    } else {
+        _snwprintf(cmd, 4096,
+                   L"powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"%s\" -Action %hs -DataDir \"%s\"",
+                   scriptPath, action, g_dataDir);
+    }
+
+    SECURITY_ATTRIBUTES sa;
+    ZeroMemory(&sa, sizeof(sa));
+    sa.nLength = sizeof(sa);
+    sa.bInheritHandle = TRUE;
+    HANDLE rd = NULL, wr = NULL;
+    if (!CreatePipe(&rd, &wr, &sa, 0)) {
+        if (tmpIn[0]) DeleteFileW(tmpIn);
+        http_json(s, 200, "{\"ok\":false,\"error\":\"创建执行管道失败\"}");
+        return;
+    }
+    SetHandleInformation(rd, HANDLE_FLAG_INHERIT, 0);
+
+    STARTUPINFOW si;
+    PROCESS_INFORMATION pi;
+    ZeroMemory(&si, sizeof(si));
+    si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW;
+    si.wShowWindow = SW_HIDE;
+    si.hStdOutput = wr;
+    si.hStdError = wr;
+    si.hStdInput = NULL;
+    ZeroMemory(&pi, sizeof(pi));
+
+    BOOL started = CreateProcessW(NULL, cmd, NULL, NULL, TRUE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi);
+    CloseHandle(wr);
+    if (!started) {
+        CloseHandle(rd);
+        if (tmpIn[0]) DeleteFileW(tmpIn);
+        http_json(s, 200, "{\"ok\":false,\"error\":\"启动诊断/驱动工具进程失败\"}");
+        return;
+    }
+
+    sb out;
+    sb_init(&out, 8192);
+    char chunk[4096];
+    DWORD got = 0, total = 0;
+    while (ReadFile(rd, chunk, sizeof(chunk), &got, NULL) && got > 0) {
+        if (total < 1024 * 1024) {
+            char *tmp = (char *)realloc(out.p, out.len + got + 1);
+            if (tmp) {
+                out.p = tmp;
+                memcpy(out.p + out.len, chunk, got);
+                out.len += got;
+                out.p[out.len] = 0;
+                total += got;
+            }
+        }
+    }
+    CloseHandle(rd);
+    WaitForSingleObject(pi.hProcess, timeoutMs > 0 ? (DWORD)timeoutMs : 120000);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    if (tmpIn[0]) DeleteFileW(tmpIn);
+
+    const char *json = out.p ? strchr(out.p, '{') : NULL;
+    if (!json) {
+        sb errb;
+        sb_init(&errb, 512);
+        sb_puts(&errb, "{\"ok\":false,\"error\":");
+        sb_json_str(&errb, (out.p && out.p[0]) ? out.p : "工具脚本未返回有效结果");
+        sb_puts(&errb, "}");
+        http_json(s, 200, errb.p);
+        sb_free(&errb);
+    } else {
+        const char *data = j_find(json,"data",NULL);
+        if (changing && restore && j_get_bool(json,"ok",0) && data) {
+            char network[32] = {0};
+            j_get_str(data,"network",network,sizeof network);
+            if (!strcmp(network,"online") && !S.quit && generation==hotspotChange) {
+                poll_once(1);
+                if (!S.active && generation==hotspotChange && kwifi_campus_hotspot()<=0)
+                    log_add(1, "驱动切换后热点未能恢复，请手动开启");
+            }
+        }
+        if (changing || !strcmp(action,"diagnose-fix"))
+            log_add(j_get_bool(json,"ok",0)?0:2, "%s · %s", action, j_get_bool(json,"ok",0)?"操作已返回，请查看复检结果":"操作失败");
+        http_json(s, 200, json);
+    }
+    sb_free(&out);
+}
+
+/* A failed upgrade must never leave us executing an old wildcard installer.
+ * Keep read locks until PowerShell exits, including while it loads the C# helper. */
+static void tools_passthrough(SOCKET s, const char *action, const char *body, int timeoutMs)
+{
+    const struct { const wchar_t *name; const unsigned char *bytes; DWORD len; } files[] = {
+        {L"tools.ps1",res_tools_ps1,res_tools_ps1_len},
+        {L"health.ps1",res_health_ps1,res_health_ps1_len},
+        {L"drivers.ps1",res_drivers_ps1,res_drivers_ps1_len},
+        {L"DriverApi.cs",res_driver_api,res_driver_api_len}
+    };
+    HANDLE locks[sizeof files / sizeof files[0]] = {0};
+    int valid = 1;
+    for (size_t i=0; i<sizeof files / sizeof files[0]; ++i) {
+        wchar_t path[MAX_PATH*2];
+        _snwprintf(path,MAX_PATH*2,L"%s\\%s",g_dataDir,files[i].name);
+        HANDLE h=locks[i]=CreateFileW(path,GENERIC_READ,FILE_SHARE_READ,NULL,OPEN_EXISTING,0,NULL);
+        DWORD got=0, len=files[i].len;
+        unsigned char *buf=malloc(len);
+        valid=buf && h!=INVALID_HANDLE_VALUE && GetFileSize(h,NULL)==len &&
+            ReadFile(h,buf,len,&got,NULL) && got==len && !memcmp(buf,files[i].bytes,len);
+        free(buf);
+        if (!valid) break;
+    }
+    if (valid) run_tools(s,action,body,timeoutMs);
+    else http_json(s,200,"{\"ok\":false,\"error\":\"网络工具文件缺失或版本不一致，已停止操作，请重新启动应用。\"}");
+    for (size_t i=0; i<sizeof locks / sizeof locks[0]; ++i)
+        if (locks[i] && locks[i]!=INVALID_HANDLE_VALUE) CloseHandle(locks[i]);
+}
+
 static void api_hotspot(SOCKET s, const char *body)
 {
+    InterlockedIncrement(&hotspotChange);
     char action[16] = {0};
     j_get_str(body, "action", action, sizeof(action));
     if (!action[0]) lstrcpynA(action, "start", sizeof(action));
@@ -1855,6 +1912,26 @@ static void api_quit(SOCKET s, const char *body)
     kwifi_request_exit();
 }
 
+/* Mutations require a same-origin JSON request from the local console. */
+static int local_tool_request(const char *headers, const char *end)
+{
+    if (!end) return 0;
+    char origin[80], host[64];
+    snprintf(origin,sizeof origin,"Origin: http://127.0.0.1:%d",g_port);
+    snprintf(host,sizeof host,"Host: 127.0.0.1:%d",g_port);
+    int seenOrigin=0,seenHost=0,seenJson=0;
+    for (const char *line=headers; line<end;) {
+        const char *next=strstr(line,"\r\n");
+        if (!next || next>end) break;
+        size_t n=next-line;
+        if (n==strlen(origin) && !_strnicmp(line,origin,n)) seenOrigin++;
+        if (n==strlen(host) && !_strnicmp(line,host,n)) seenHost++;
+        if (n==strlen("Content-Type: application/json") && !_strnicmp(line,"Content-Type: application/json",n)) seenJson++;
+        line=next+2;
+    }
+    return seenOrigin==1 && seenHost==1 && seenJson==1;
+}
+
 /* ---------------- request dispatch ---------------- */
 
 static void handle_request(SOCKET s)
@@ -1905,7 +1982,7 @@ static void handle_request(SOCKET s)
     if (!strcmp(path, "/api/health")) {
         char out[160];
         _snprintf(out, sizeof(out),
-                  "{\"ok\":true,\"pid\":%lu,\"admin\":%s,\"api\":\"4\",\"version\":\"4\",\"app\":\"" APP_VERSION "\"}",
+                  "{\"ok\":true,\"pid\":%lu,\"admin\":%s,\"api\":\"6\",\"version\":\"6\",\"app\":\"" APP_VERSION "\"}",
                   (unsigned long)GetCurrentProcessId(), kwifi_is_admin() ? "true" : "false");
         http_json(s, 200, out);
         return;
@@ -1917,6 +1994,48 @@ static void handle_request(SOCKET s)
         ps_passthrough(s, "-Action doctor", 0, 60000);
         return;
     }
+    if (!strcmp(path, "/api/nics")) {
+        tools_passthrough(s, "nics", NULL, 30000);
+        return;
+    }
+    const char *mutation = !strcmp(path,"/api/drivers/install") ? "driver-install" :
+        !strcmp(path,"/api/drivers/rollback") ? "driver-rollback" :
+        !strcmp(path,"/api/diagnose/fix") ? "diagnose-fix" : NULL;
+    if (mutation || !strcmp(path,"/api/drivers/prepare") || !strcmp(path,"/api/drivers/search")) {
+        if (!isPost || !local_tool_request(buf,hdrEnd) || contentLen<=0 ||
+            contentLen>=(int)sizeof(body) || have!=contentLen || body[0]!='{') {
+            http_json(s,400,"{\"ok\":false,\"error\":\"请通过本机 kitewifi 界面重新操作\"}");
+            return;
+        }
+    }
+    if (mutation) {
+        if (InterlockedCompareExchange(&networkBusy,1,0)) {
+            http_json(s,400,"{\"ok\":false,\"error\":\"正在执行其他网络操作，请稍后重试\"}");
+            return;
+        }
+        tools_passthrough(s,mutation,body,720000);
+        InterlockedExchange(&networkBusy,0);
+        return;
+    }
+    if (!strcmp(path,"/api/drivers/prepare")) {
+        tools_passthrough(s,"driver-prepare",body,150000);
+        return;
+    }
+    if (!strcmp(path, "/api/drivers/search")) {
+        tools_passthrough(s, "driver-search", body, 90000);
+        return;
+    }
+
+    if (!strcmp(path, "/api/drivers/backups")) {
+        tools_passthrough(s, "driver-backups", NULL, 20000);
+        return;
+    }
+
+    if (!strcmp(path, "/api/diagnose")) {
+        tools_passthrough(s, "diagnose", isPost ? body : NULL, 45000);
+        return;
+    }
+
     if (!strcmp(path, "/api/hotspot")) {
         if (isPost) { api_hotspot(s, body); return; }
         http_json(s, 200, "{\"ok\":false,\"error\":\"POST required\"}");
@@ -2021,6 +2140,26 @@ static DWORD WINAPI poll_thread(LPVOID param)
         Sleep(POLL_MS);
     }
     return 0;
+}
+
+/* Keep credentials in the tray process and use the existing serialized PS worker. */
+extern int campus_init(const wchar_t *dir);
+extern void campus_start(int boot);
+
+int kwifi_campus_hotspot(void)
+{
+    if (S.quit) return 0;
+    if (S.active) return 1;
+    if (!kwifi_is_admin()) return -1;
+    char args[512];
+    _snprintf(args, sizeof(args),
+              "-Action start -Ssid \"%s\" -Password \"%s\" -Band \"%s\" -OfflineHotspot off",
+              S.cfg.ssid, S.cfg.password, S.cfg.band);
+    job_t *j = ps_run(args, 0, 120000);
+    int ok = j && j->out && j_get_bool(j->out, "ok", 0);
+    ps_free(j);
+    if (ok) poll_once(1);
+    return ok;
 }
 
 /* boot-time hotspot：等网络栈就绪后再开热点，避免开机瞬间失败 */
@@ -2142,14 +2281,18 @@ void srv_start(HINSTANCE inst, const wchar_t *exeDir, const wchar_t *dataDir, in
     dev_load();
     devid_init();
 
-    /* net.ps1 and the data plane live next to the state */
+    /* net.ps1, tools.ps1 and the data plane live next to the state */
     write_embedded(g_dataDir, L"net.ps1", res_net_ps1, res_net_ps1_len);
+    write_embedded(g_dataDir, L"DriverApi.cs", res_driver_api, res_driver_api_len);
+    write_embedded(g_dataDir, L"drivers.ps1", res_drivers_ps1, res_drivers_ps1_len);
+    write_embedded(g_dataDir, L"health.ps1", res_health_ps1, res_health_ps1_len);
+    write_embedded(g_dataDir, L"tools.ps1", res_tools_ps1, res_tools_ps1_len);
     write_beside_data(L"ttlfix.exe", res_ttlfix_exe, res_ttlfix_exe_len);
     write_beside_data(L"WinDivert.dll", res_windivert_dll, res_windivert_dll_len);
     write_beside_data(L"WinDivert64.sys", res_windivert_sys, res_windivert_sys_len);
     write_beside_data(L"WinDivert-LICENSE.txt", res_windivert_lic, res_windivert_lic_len);
 
-    log_add(0, "Kwifi 控制台已启动: http://127.0.0.1:%d", g_port);
+    log_add(0, "kitewifi 控制台已启动: http://127.0.0.1:%d", g_port);
 
     WSADATA wsa;
     if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) {
@@ -2189,7 +2332,9 @@ void srv_start(HINSTANCE inst, const wchar_t *exeDir, const wchar_t *dataDir, in
 
     log_add(0, "服务已就绪");
 
-    if (S.cfg.autoHotspot) {
+    int managed = campus_init(g_dataDir);
+    campus_start(managed && S.cfg.autoHotspot);
+    if (S.cfg.autoHotspot && !managed) {
         HANDLE t = CreateThread(NULL, 0, auto_hotspot_thread, NULL, 0, &tid);
         if (t) CloseHandle(t);
     }

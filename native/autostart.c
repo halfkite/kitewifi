@@ -1,8 +1,8 @@
 /*
- * autostart.c - single-mechanism zero-confirmation autostart for kwifi.
+ * autostart.c - single-mechanism zero-confirmation autostart for kitewifi.
  *
  * Uses Windows Task Scheduler (\KwifiAutoStart) with HighestAvailable run level
- * and InteractiveToken logon type so logon starts kwifi.exe --tray elevated
+ * and InteractiveToken logon type so logon starts kitewifi.exe --tray elevated
  * in the user's desktop session with zero UAC prompts.
  */
 
@@ -259,7 +259,7 @@ int autostart_build_task_xml(const wchar_t *sid, const wchar_t *exe_path,
         L"<?xml version=\"1.0\" encoding=\"UTF-16\"?>\r\n"
         L"<Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">\r\n"
         L"  <RegistrationInfo>\r\n"
-        L"    <Description>kwifi elevated tray autostart</Description>\r\n"
+        L"    <Description>kitewifi elevated tray autostart</Description>\r\n"
         L"  </RegistrationInfo>\r\n"
         L"  <Triggers>\r\n"
         L"    <LogonTrigger>\r\n"

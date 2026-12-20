@@ -1,4 +1,4 @@
-# Build kwifi Android Release APK (ultra-low-memory native Android build).
+# Build kitewifi Android Release APK (ultra-low-memory native Android build).
 #
 # Usage:
 #   powershell -ExecutionPolicy Bypass -File android\build.ps1
@@ -54,7 +54,7 @@ if (-not $SkipTests) {
 }
 $gradleArgs += 'assembleRelease'
 
-Write-Host "==> Building kwifi Android ($displayVersion)"
+Write-Host "==> Building kitewifi Android ($displayVersion)"
 Write-Host "    JAVA_HOME    : $($env:JAVA_HOME)"
 Write-Host "    ANDROID_HOME : $($env:ANDROID_HOME)"
 
@@ -78,7 +78,7 @@ if (-not (Test-Path $apkOut)) {
   }
 }
 
-$namedApk = Join-Path $androidDir "kwifi-$displayVersion.apk"
+$namedApk = Join-Path $androidDir "kitewifi-$displayVersion.apk"
 Copy-Item $apkOut $namedApk -Force
 
 $hash = (Get-FileHash $namedApk -Algorithm SHA256).Hash.ToLower()
@@ -89,7 +89,7 @@ if (-not $NoArchive) {
   $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
   $dir = Join-Path $ArchiveRoot "$stamp-$displayVersion-android"
   New-Item -ItemType Directory -Force -Path $dir | Out-Null
-  $archived = Join-Path $dir "kwifi-$displayVersion.apk"
+  $archived = Join-Path $dir "kitewifi-$displayVersion.apk"
   Copy-Item $namedApk $archived -Force
 
   $commit = ''

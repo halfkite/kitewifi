@@ -34,21 +34,25 @@ jobs:
           Add-Content $env:GITHUB_PATH $dir.FullName
           & (Join-Path $dir.FullName 'zig.exe') version
 
-      - name: Build kwifi.exe
+      - name: Build kitewifi.exe and kitewifi-setup.exe
         run: |
           $ErrorActionPreference = 'Stop'
           & powershell -NoProfile -ExecutionPolicy Bypass -File native\build.ps1 -RebuildHelper
-          if (-not (Test-Path kwifi.exe)) { throw 'kwifi.exe was not produced' }
+          if (-not (Test-Path kitewifi.exe)) { throw 'kitewifi.exe was not produced' }
+          if (-not (Test-Path kitewifi-setup.exe)) { throw 'kitewifi-setup.exe was not produced' }
 
       - name: Show fingerprint
         run: |
-          $h = (Get-FileHash kwifi.exe -Algorithm SHA256).Hash.ToLower()
-          $size = (Get-Item kwifi.exe).Length
-          $vi = (Get-Item kwifi.exe).VersionInfo
-          "size   : $size bytes"
-          "sha256 : $h"
-          "product: $($vi.ProductName) $($vi.FileVersion)"
-          "signed : $((Get-AuthenticodeSignature kwifi.exe).Status)"
+          foreach ($f in @('kitewifi.exe', 'kitewifi-setup.exe')) {
+            $h = (Get-FileHash $f -Algorithm SHA256).Hash.ToLower()
+            $size = (Get-Item $f).Length
+            $vi = (Get-Item $f).VersionInfo
+            "file   : $f"
+            "size   : $size bytes"
+            "sha256 : $h"
+            "product: $($vi.ProductName) $($vi.FileVersion)"
+            "signed : $((Get-AuthenticodeSignature $f).Status)"
+          }
 
       - name: Package
         id: pack
@@ -56,13 +60,18 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $v = (Get-Content VERSION -Raw).Trim()
           $sha = '${{ github.sha }}'.Substring(0, 7)
-          $name = "kwifi-$v-$sha.exe"
+          $name = "kitewifi-$v-$sha.exe"
+          $setupName = "kitewifi-setup-$v-$sha.exe"
           New-Item -ItemType Directory -Force -Path out | Out-Null
-          Copy-Item kwifi.exe "out\$name"
+          Copy-Item kitewifi.exe "out\$name"
+          Copy-Item kitewifi-setup.exe "out\$setupName"
           $hash = (Get-FileHash "out\$name" -Algorithm SHA256).Hash.ToLower()
           "$hash  $name" | Set-Content "out\$name.sha256"
+          $shash = (Get-FileHash "out\$setupName" -Algorithm SHA256).Hash.ToLower()
+          "$shash  $setupName" | Set-Content "out\$setupName.sha256"
           "asset=$name" >> $env:GITHUB_OUTPUT
           Write-Host "$hash  $name"
+          Write-Host "$shash  $setupName"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -96,7 +105,7 @@ jobs:
         run: |
           v=$(tr -d '[:space:]' < VERSION)
           sha=$(echo "${{ github.sha }}" | cut -c1-7)
-          name="kwifi-${v}-${sha}.apk"
+          name="kitewifi-${v}-${sha}.apk"
           mkdir -p out
           cp android/app/build/outputs/apk/release/app-release.apk "out/${name}"
           sha256sum "out/${name}" | tee "out/${name}.sha256"
