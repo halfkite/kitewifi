@@ -80,8 +80,46 @@ android {
     }
 }
 
+// Check the packaged manifest after merging, shrinking and resolving applicationId.
+val buildToolsDir = androidComponents.sdkComponents.sdkDirectory.map {
+    it.dir("build-tools/" + android.buildToolsVersion)
+}
+val releaseApk = layout.buildDirectory.file("outputs/apk/release/app-release.apk")
+val shizukuAuthority = android.defaultConfig.applicationId + ".shizuku"
+val verifyShizukuProvider by tasks.registering {
+    dependsOn("packageRelease")
+    inputs.file(releaseApk)
+    doLast {
+        val binary = if (File.separator == "\\") "aapt2.exe" else "aapt2"
+        val tool = buildToolsDir.get().file(binary).asFile
+        val dump = ProcessBuilder(tool.absolutePath, "dump", "xmltree",
+            releaseApk.get().asFile.absolutePath, "--file", "AndroidManifest.xml")
+            .redirectErrorStream(true).start()
+        val xml = dump.inputStream.bufferedReader().use { it.readText() }
+        check(dump.waitFor() == 0) { xml }
+        val provider = xml.split("E: provider ").drop(1)
+            .map { it.substringBefore("E: ") }
+            .singleOrNull { it.contains("\"rikka.shizuku.ShizukuProvider\"") }
+            ?: error("Missing or duplicate ShizukuProvider in release APK")
+        fun attribute(name: String, value: String) = provider.lineSequence()
+            .any { it.contains(":$name(") && it.substringAfter(")=").substringBefore(" ") == value }
+        check(attribute("authorities", "\"$shizukuAuthority\"") &&
+            attribute("permission", "\"android.permission.INTERACT_ACROSS_USERS_FULL\"") &&
+            attribute("enabled", "true") && attribute("exported", "true") &&
+            attribute("multiprocess", "false") &&
+            xml.contains("\"moe.shizuku.manager.permission.API_V23\"")) {
+            "ShizukuProvider configuration is invalid in the release APK"
+        }
+    }
+}
+
+tasks.matching { it.name == "assembleRelease" }.configureEach {
+    dependsOn(verifyShizukuProvider)
+}
+
 dependencies {
     implementation("dev.rikka.shizuku:api:13.1.5")
     implementation("dev.rikka.shizuku:provider:13.1.5")
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.15.1")
 }

@@ -7,21 +7,21 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/halfkite/kitewifi/releases/tag/v1.3.1"><img alt="版本 1.3.1" src="https://img.shields.io/badge/release-v1.3.1-079669"></a>
+  <a href="https://github.com/halfkite/kitewifi/releases/tag/v1.4.0"><img alt="版本 1.4.0" src="https://img.shields.io/badge/release-v1.4.0-079669"></a>
   <a href="https://github.com/halfkite/kitewifi/actions/workflows/build.yml"><img alt="构建状态" src="https://github.com/halfkite/kitewifi/actions/workflows/build.yml/badge.svg?branch=main"></a>
   <a href="LICENSE"><img alt="MIT 许可证" src="https://img.shields.io/badge/license-MIT-2563eb"></a>
   <a href="CHANGELOG.md">更新日志</a>
 </p>
 
-## 下载 v1.3.1
+## 下载 v1.4.0
 
 | 平台 | 下载 | 适用场景 |
 | --- | --- | --- |
-| Windows 10 / 11 x64 | [便携版 EXE](https://github.com/halfkite/kitewifi/releases/download/v1.3.1/kitewifi-1.3.1.exe) | 单文件，双击运行 |
-| Windows 10 / 11 x64 | [安装向导 EXE](https://github.com/halfkite/kitewifi/releases/download/v1.3.1/kitewifi-setup-1.3.1.exe) | 选择安装位置，创建快捷方式，可设置开机自启 |
-| Android 8.0 及以上 | [Android APK](https://github.com/halfkite/kitewifi/releases/download/v1.3.1/kitewifi-1.3.1.apk) | 在手机上开启和管理热点 |
+| Windows 10 / 11 x64 | [便携版 EXE](https://github.com/halfkite/kitewifi/releases/download/v1.4.0/kitewifi-1.4.0.exe) | 单文件，双击运行 |
+| Windows 10 / 11 x64 | [安装向导 EXE](https://github.com/halfkite/kitewifi/releases/download/v1.4.0/kitewifi-setup-1.4.0.exe) | 选择安装位置，创建快捷方式，可设置开机自启 |
+| Android 8.0 及以上 | [Android APK](https://github.com/halfkite/kitewifi/releases/download/v1.4.0/kitewifi-1.4.0.apk) | 在手机上开启和管理热点 |
 
-[查看所有版本和 SHA-256 校验值](https://github.com/halfkite/kitewifi/releases) · [扫码连接](#扫码连接) · [校园网](#校园网自动登录) · [常见问题](#常见问题) · [源码构建](#从源码构建)
+[查看所有版本和 SHA-256 校验值](https://github.com/halfkite/kitewifi/releases) · [扫码连接](#扫码连接) · [Android 诊断](#android-网络与权限诊断) · [校园网](#校园网自动登录) · [常见问题](#常见问题) · [源码构建](#从源码构建)
 
 > **升级提示**　kitewifi 原名 kwifi。Windows 请先退出旧版，配置、凭据及备份继续沿用。Android 保留应用 ID，CI 调试签名可能随构建变化。如系统提示签名冲突，请先记录设置，卸载旧版会清除应用数据。
 
@@ -74,10 +74,21 @@ Windows 使用 WinDivert 执行设备规则，控制热点和应用限速需要�
 | 权限模式 | 热点开关 / 重启 | 设备 / ARP 发现 | MAC + IP 双向封禁 | 单设备限速 & P1–P5 优先级 | 隐身模式（IPv6 / 组播 / TTL 64·128） |
 |---|---|---|---|---|---|
 | **Root** | 支持 | 完整（`ip neigh` + DHCP 租约） | 支持（`iptables` + `ip6tables`） | 支持（`tc HTB` / `iptables hashlimit`） | 支持 |
-| **Shizuku** | 支持 | 完整（`ip neigh` + DHCP 租约） | 需 Root（可保存配置） | 需 Root（可保存配置） | 需 Root（可保存配置） |
+| **Shizuku** | 取决于系统授权 | 取决于系统可读信息 | 需 Root | 需 Root | 需 Root |
 | **只读降级** | 引导系统热点设置 | 已保存历史与基础 ARP | 需 Root | 需 Root | 需 Root |
 
 </details>
+
+## Android 网络与权限诊断
+
+在「隐身与设置」打开 **网络与权限诊断**。报告可以复制或导出为 TXT，包含系统版本、网络状态、可见在线设备数量和权限状态，不包含热点名、密码、IP、MAC 或原始日志。
+
+- **等待网页认证**　通过系统联网通知打开认证页。完成登录后，回到总览检查是否变为「外网已验证」。
+- **外网未验证**　手机已连接网络，系统尚未确认能访问互联网。手动诊断会在当前默认网络上尝试解析 `www.msftconnecttest.com`。单个域名解析成功也不能证明可以上网。
+- **外网已验证**　请留意显示的是 Wi-Fi、移动数据还是 VPN。结果只代表手机的默认网络，访客设备仍需单独验证。
+- **只读模式**　仍可在「系统热点」管理开关。直接控制热点需要 Root 或已连接的 Shizuku 用户服务，部分系统会限制相关操作。限速、封禁等规则需要 Root，提交结果不代表规则已经生效。
+
+**如何连接 Shizuku？** 先在 [Shizuku](https://github.com/RikkaApps/Shizuku) 中启动服务，再回到「权限与能力矩阵」点 **授权 / 重连**。kitewifi 使用 [Shizuku API](https://github.com/RikkaApps/Shizuku-API) 13.1.5，支持的服务端 API 从 11 起。这里显示的 API 编号和管理器应用的版本号可能不同。如果拒绝过授权，请在 Shizuku 的已授权应用列表中检查 kitewifi。用户服务断开后会自动尝试重连，连续失败后可手动重试。
 
 ## 校园网自动登录
 
@@ -167,7 +178,7 @@ cd android
 ./gradlew testReleaseUnitTest assembleRelease
 ```
 
-Gradle 产物位于 `android/app/build/outputs/apk/release/app-release.apk`。PowerShell 构建脚本还会生成 `android/kitewifi-1.3.1.apk` 并归档到 `builds\`。
+Gradle 产物位于 `android/app/build/outputs/apk/release/app-release.apk`。PowerShell 构建脚本还会生成 `android/kitewifi-1.4.0.apk` 并归档到 `builds\`。
 
 ## 许可与使用范围
 

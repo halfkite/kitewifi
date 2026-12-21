@@ -15,7 +15,7 @@ const readQr=buffer=>{
   return jsQR(new Uint8ClampedArray(data),width,height)?.data;
 };
 const demo={
-  ts:1,active:true,admin:true,appVersion:'1.3.1',method:'winrt',ssid:'Kite Studio',
+  ts:1,active:true,admin:true,appVersion:'1.4.0',method:'winrt',ssid:'Kite Studio',
   config:{ssid:'Kite Studio',password:'Demo-Qr-2026',band:'5',stealth:{ipv6:true,ttl:true}},
   uplinkNic:{name:'Wi-Fi',ipv4:['10.0.0.2'],speedMbps:1200},
   traffic:{inBps:6382000,outBps:1300000,history:Array.from({length:62},(_,i)=>({

@@ -3,6 +3,7 @@ package com.halfkite.kwifi;
 import android.Manifest;
 import android.app.Activity;
 import android.app.Dialog;
+import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
@@ -46,6 +47,9 @@ import com.halfkite.kwifi.core.PrivilegeExecutor;
 import com.halfkite.kwifi.ui.SparklineView;
 import com.halfkite.kwifi.ui.ThemePalette;
 import com.halfkite.kwifi.ui.UiFactory;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -120,6 +124,10 @@ public final class MainActivity extends Activity implements HotspotEngine.Listen
     private Switch swTtl;
     private TextView ttl64Btn;
     private TextView ttl128Btn;
+    private static final int SAVE_REPORT = 4140;
+    private String pendingReport;
+    private TextView shizukuStatus;
+    private TextView ruleStatus;
     private TextView capHotspotBadge;
     private TextView capArpBadge;
     private TextView capBlockBadge;
@@ -138,6 +146,7 @@ public final class MainActivity extends Activity implements HotspotEngine.Listen
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        if (savedInstanceState != null) pendingReport = savedInstanceState.getString("report");
         KwifiApp app = (KwifiApp) getApplication();
         store = app.getStore();
         priv = app.getPriv();
@@ -156,7 +165,19 @@ public final class MainActivity extends Activity implements HotspotEngine.Listen
         super.onStart();
         engine.addListener(this);
         engine.resumePolling();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        priv.refreshShizukuPermission();
         engine.requestRefresh();
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        state.putString("report", pendingReport);
     }
 
     @Override
@@ -170,7 +191,25 @@ public final class MainActivity extends Activity implements HotspotEngine.Listen
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
-        if (request == HotspotShare.SAVE_PNG && share != null) {
+        if (request == SAVE_REPORT) {
+            String report = pendingReport;
+            pendingReport = null;
+            if (result != RESULT_OK || data == null || data.getData() == null) return;
+            if (report == null) {
+                toast("报告已失效，请重新诊断");
+                return;
+            }
+            actionExecutor.execute(() -> {
+                try (OutputStream stream = getContentResolver().openOutputStream(data.getData(), "wt")) {
+                    if (stream == null) throw new IOException("No output stream");
+                    stream.write(report.getBytes(StandardCharsets.UTF_8));
+                } catch (IOException | SecurityException | IllegalArgumentException e) {
+                    uiHandler.post(() -> toast("导出失败，请重新选择保存位置"));
+                    return;
+                }
+                uiHandler.post(() -> toast("诊断报告已保存"));
+            });
+        } else if (request == HotspotShare.SAVE_PNG && share != null) {
             share.saveResult(result == RESULT_OK && data != null ? data.getData() : null, actionExecutor);
         }
     }
@@ -714,8 +753,11 @@ public final class MainActivity extends Activity implements HotspotEngine.Listen
         shHead.setGravity(Gravity.CENTER_VERTICAL);
         shHead.addView(UiFactory.title(this, "隐身模式", palette, 15),
                 new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        shHead.addView(UiFactory.badge(this, "防共享检测", palette.panel, palette.text2));
+        shHead.addView(UiFactory.badge(this, "需 Root", palette.panel, palette.text2));
         stealthCard.addView(shHead);
+        ruleStatus = UiFactory.muted(this, "", palette, 12);
+        ruleStatus.setPadding(0, dp(6), 0, 0);
+        stealthCard.addView(ruleStatus);
 
         swIpv6 = addSwitchRow(stealthCard, "屏蔽 IPv6", "阻止下游设备获取独立 IPv6 地址（需 Root）", true);
         swMcast = addSwitchRow(stealthCard, "屏蔽组播探测", "丢弃 mDNS / LLMNR / NetBIOS / SSDP 广播包", true);
@@ -757,15 +799,15 @@ public final class MainActivity extends Activity implements HotspotEngine.Listen
         // Privilege & Guard Card
         LinearLayout privCard = UiFactory.card(this, palette);
         privCard.addView(UiFactory.title(this, "权限与能力矩阵", palette, 15));
-        TextView privHint = UiFactory.muted(this, "优先使用 Root；无 Root 时支持 Shizuku 免 Root 提权，或只读降级查看。", palette, 11.5f);
+        shizukuStatus = UiFactory.muted(this, "Shizuku · 检查中", palette, 12);
         LinearLayout.LayoutParams phlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         phlp.topMargin = dp(3);
         phlp.bottomMargin = dp(8);
-        privCard.addView(privHint, phlp);
+        privCard.addView(shizukuStatus, phlp);
 
         capHotspotBadge = addCapRow(privCard, "热点开关与重启");
-        capArpBadge = addCapRow(privCard, "完整设备与 ARP 发现");
+        capArpBadge = addCapRow(privCard, "设备与 ARP 发现");
         capBlockBadge = addCapRow(privCard, "MAC + IP 双向封禁");
         capLimitBadge = addCapRow(privCard, "单设备限速与 P1–P5 优先级");
         capStealthBadge = addCapRow(privCard, "IPv6 / 组播屏蔽与 TTL 改写");
@@ -778,27 +820,19 @@ public final class MainActivity extends Activity implements HotspotEngine.Listen
         pblp.bottomMargin = dp(8);
 
         TextView recheckRoot = UiFactory.button(this, "重检 Root", palette.panel, palette.stroke, palette.text, palette);
-        TextView reqShizuku = UiFactory.button(this, "Shizuku 授权", palette.panel, palette.stroke, palette.text, palette);
+        TextView reqShizuku = UiFactory.button(this, "授权 / 重连", palette.panel, palette.stroke, palette.text, palette);
         recheckRoot.setOnClickListener(v -> {
             engine.reprobePrivileges();
             toast("正在重新检测 Root…");
         });
-        reqShizuku.setOnClickListener(v -> {
-            if (!priv.isShizukuAvailable()) {
-                toast("未检测到运行中的 Shizuku 服务");
-            } else if (!priv.requestShizukuPermission()) {
-                toast("请在 Shizuku 应用中手动授予 kitewifi 权限");
-            } else {
-                toast("已发起 Shizuku 授权请求");
-            }
-        });
+        reqShizuku.setOnClickListener(v -> toast(priv.requestShizukuPermission()));
         LinearLayout.LayoutParams half = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         half.rightMargin = dp(8);
         privBtns.addView(recheckRoot, half);
         privBtns.addView(reqShizuku, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         privCard.addView(privBtns, pblp);
 
-        swOfflineHotspot = addSwitchRow(privCard, "未联网也能开启热点", "未检测到外网上行时直接创建本地 SoftAP（默认开启）", true);
+        swOfflineHotspot = addSwitchRow(privCard, "未联网也能开启热点", "系统未验证外网时允许开启本地热点（默认开启）", true);
         swOfflineHotspot.setOnCheckedChangeListener((b, checked) -> {
             if (bindingFlags) return;
             runAction(() -> engine.updateOfflineHotspot(checked));
@@ -820,7 +854,7 @@ public final class MainActivity extends Activity implements HotspotEngine.Listen
 
         // Theme, Memory & Diagnostics Card
         LinearLayout miscCard = UiFactory.card(this, palette);
-        miscCard.addView(UiFactory.title(this, "外观与内存诊断", palette, 15));
+        miscCard.addView(UiFactory.title(this, "外观与诊断", palette, 15));
 
         LinearLayout themeSeg = new LinearLayout(this);
         themeSeg.setOrientation(LinearLayout.HORIZONTAL);
@@ -850,7 +884,7 @@ public final class MainActivity extends Activity implements HotspotEngine.Listen
         memBox.addView(memNote, mnlp);
         miscCard.addView(memBox);
 
-        TextView diagBtn = UiFactory.button(this, "运行环境诊断", palette.primary, 0, palette.primaryInk, palette);
+        TextView diagBtn = UiFactory.button(this, "网络与权限诊断", palette.primary, 0, palette.primaryInk, palette);
         LinearLayout.LayoutParams dblp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         dblp.topMargin = dp(10);
@@ -860,7 +894,7 @@ public final class MainActivity extends Activity implements HotspotEngine.Listen
 
         LinearLayout intro = UiFactory.card(this, palette);
         intro.addView(UiFactory.title(this, "关于 kitewifi  ·  " + BuildConfig.VERSION_NAME, palette, 15));
-        TextView help = UiFactory.muted(this, "在总览中开启热点，再点击「扫码连接」。访客可用手机相机扫码，或在 Wi-Fi 设置中选择扫码。\n\n在「设备」中查看流量、设置限速与优先级。部分功能需要 Root 或 Shizuku 授权。", palette, 13);
+        TextView help = UiFactory.muted(this, "在总览中开启热点，再点击「扫码连接」。访客可用手机相机扫码，或在 Wi-Fi 设置中选择扫码。\n\n在「设备」中查看流量、设置限速与优先级。直接开关热点需要 Root 或已连接的 Shizuku 用户服务。限速、优先级和封禁需要 Root。", palette, 13);
         help.setPadding(0, dp(8), 0, dp(12));
         help.setLineSpacing(dp(3), 1f);
         intro.addView(help);
@@ -988,19 +1022,11 @@ public final class MainActivity extends Activity implements HotspotEngine.Listen
             sd.setColor(s.active ? palette.ok : palette.muted);
             statusDot.setBackground(sd);
 
-            statusTitle.setText(s.active ? "热点运行中" : "热点已关闭");
-            String ifaceInfo;
-            if (s.active && s.uplinkIface.isEmpty()) {
-                ifaceInfo = (s.apIface.isEmpty() ? "离线热点运行中" : ("AP " + s.apIface)) + " · 未联网本地模式";
-            } else if (s.apIface.isEmpty()) {
-                ifaceInfo = s.privilegeMode == PrivilegeMode.NONE
-                        ? "只读模式 · 点击「系统热点」管理开关"
-                        : "开启后下游设备即可接入（支持未联网本地热点）";
-            } else {
-                ifaceInfo = "AP " + s.apIface + (s.uplinkIface.isEmpty() ? "" : " · 上行 " + s.uplinkIface);
-            }
-            statusSub.setText(ifaceInfo);
-
+            statusTitle.setText(s.active ? "检测到热点" : s.ts == 0 ? "正在检测热点" : "未检测到热点");
+            boolean canCtrl = s.privilegeMode != PrivilegeMode.NONE;
+            statusSub.setText(s.networkStatus + (canCtrl ? "" : " · 请用「系统热点」开关"));
+            setAvailable(powerBtn, canCtrl);
+            setAvailable(restartBtn, canCtrl);
             powerBtn.setText(s.active ? "关闭热点" : "开启热点");
             powerBtn.setTextColor(s.active ? Color.WHITE : palette.primaryInk);
             powerBtn.setBackground(palette.clickableRoundRect(
@@ -1041,14 +1067,23 @@ public final class MainActivity extends Activity implements HotspotEngine.Listen
             swIpv6.setChecked(scfg.blockIpv6);
             swMcast.setChecked(scfg.blockMulticast);
             swTtl.setChecked(scfg.ttlMode == 64 || scfg.ttlMode == 128);
-            int targetTtl = (scfg.ttlMode == 64) ? 64 : 128;
+            int targetTtl = scfg.ttlMode;
             ttl64Btn.setTextColor(targetTtl == 64 ? palette.primaryInk : palette.text2);
             ttl64Btn.setBackground(targetTtl == 64 ? palette.roundRect(this, palette.primary, 0, 7) : null);
             ttl128Btn.setTextColor(targetTtl == 128 ? palette.primaryInk : palette.text2);
             ttl128Btn.setBackground(targetTtl == 128 ? palette.roundRect(this, palette.primary, 0, 7) : null);
 
-            boolean canCtrl = (s.privilegeMode == PrivilegeMode.ROOT || s.privilegeMode == PrivilegeMode.SHIZUKU);
-            boolean isRoot = (s.privilegeMode == PrivilegeMode.ROOT);
+            boolean isRoot = s.privilegeMode == PrivilegeMode.ROOT;
+            shizukuStatus.setText(s.shizukuStatus);
+            ruleStatus.setText(s.ruleStatus.label);
+            setAvailable(totalMbpsInput, isRoot);
+            setAvailable(totalMbpsApplyBtn, isRoot);
+            for (TextView button : prioBtns) setAvailable(button, isRoot);
+            setAvailable(swIpv6, isRoot);
+            setAvailable(swMcast, isRoot);
+            setAvailable(swTtl, isRoot);
+            setAvailable(ttl64Btn, isRoot);
+            setAvailable(ttl128Btn, isRoot);
             paintCapBadge(capHotspotBadge, canCtrl, "Root / Shizuku");
             paintCapBadge(capArpBadge, canCtrl, "Root / Shizuku");
             paintCapBadge(capBlockBadge, isRoot, "需 Root");
@@ -1092,9 +1127,14 @@ public final class MainActivity extends Activity implements HotspotEngine.Listen
         }
     }
 
+    private static void setAvailable(View view, boolean enabled) {
+        view.setEnabled(enabled);
+        view.setAlpha(enabled ? 1f : 0.5f);
+    }
+
     private void paintCapBadge(TextView tv, boolean supported, String needText) {
         if (supported) {
-            UiFactory.styleBadge(this, tv, "可用", palette.okBg, palette.okInk);
+            UiFactory.styleBadge(this, tv, "已授权", palette.okBg, palette.okInk);
         } else {
             UiFactory.styleBadge(this, tv, needText, palette.warnBg, palette.warnInk);
         }
@@ -1124,7 +1164,7 @@ public final class MainActivity extends Activity implements HotspotEngine.Listen
 
         List<DeviceInfo> shown = (deviceSubTab == 0) ? all : blockedList;
         StringBuilder sig = new StringBuilder(64);
-        sig.append(deviceSubTab).append('|').append(palette.dark ? 'd' : 'l');
+        sig.append(s.privilegeMode).append(deviceSubTab).append('|').append(palette.dark ? 'd' : 'l');
         for (DeviceInfo d : shown) {
             sig.append(';').append(d.mac).append(',').append(d.online).append(',').append(d.blocked)
                     .append(',').append(d.inBps).append(',').append(d.outBps).append(',').append(d.drops)
@@ -1159,11 +1199,11 @@ public final class MainActivity extends Activity implements HotspotEngine.Listen
         }
 
         for (DeviceInfo d : shown) {
-            deviceListContainer.addView(buildDeviceCard(d));
+            deviceListContainer.addView(buildDeviceCard(d, s.privilegeMode == PrivilegeMode.ROOT));
         }
     }
 
-    private View buildDeviceCard(DeviceInfo d) {
+    private View buildDeviceCard(DeviceInfo d, boolean root) {
         LinearLayout card = UiFactory.card(this, palette);
         if (d.blocked) {
             card.setBackground(palette.roundRect(this, palette.card, palette.danger, 14));
@@ -1196,7 +1236,7 @@ public final class MainActivity extends Activity implements HotspotEngine.Listen
         nameTv.setEllipsize(TextUtils.TruncateAt.END);
         nameRow.addView(nameTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        String stateText = d.blocked ? "已封禁" : (d.online ? "在线" : "离线");
+        String stateText = d.blocked ? "在黑名单" : (d.online ? "在线" : "离线");
         int sBg = d.blocked ? palette.dangerBg : (d.online ? palette.okBg : palette.panel);
         int sFg = d.blocked ? palette.dangerInk : (d.online ? palette.okInk : palette.muted);
         TextView stateBadge = UiFactory.badge(this, stateText, sBg, sFg);
@@ -1221,6 +1261,7 @@ public final class MainActivity extends Activity implements HotspotEngine.Listen
                 d.blocked ? palette.panel : palette.dangerBg,
                 d.blocked ? palette.stroke : 0,
                 d.blocked ? palette.text : palette.dangerInk, palette);
+        setAvailable(blkBtn, root);
         blkBtn.setTextSize(11.5f);
         blkBtn.setPadding(dp(10), dp(6), dp(10), dp(6));
         blkBtn.setOnClickListener(v -> {
@@ -1264,7 +1305,7 @@ public final class MainActivity extends Activity implements HotspotEngine.Listen
         UiFactory.setTabular(limTv);
         bot.addView(limTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        TextView editBtn = UiFactory.button(this, "编辑限速 / 备注", palette.card, palette.stroke, palette.text, palette);
+        TextView editBtn = UiFactory.button(this, root ? "编辑限速 / 备注" : "编辑备注", palette.card, palette.stroke, palette.text, palette);
         editBtn.setTextSize(11.5f);
         editBtn.setPadding(dp(10), dp(5), dp(10), dp(5));
         editBtn.setOnClickListener(v -> showDeviceEditDialog(d));
@@ -1391,7 +1432,10 @@ public final class MainActivity extends Activity implements HotspotEngine.Listen
         EditText downEt = addDialogField(box, "下载限速 Mbps (0 = 不限)", cur.downMbps > 0 ? trimNum(cur.downMbps) : "0", true);
         EditText upEt = addDialogField(box, "上传限速 Mbps (0 = 不限)", cur.upMbps > 0 ? trimNum(cur.upMbps) : "0", true);
 
-        TextView pLbl = UiFactory.muted(this, "优先级", palette, 12);
+        boolean root = priv.canShapeAndBlock();
+        setAvailable(downEt, root);
+        setAvailable(upEt, root);
+        TextView pLbl = UiFactory.muted(this, root ? "优先级" : "限速与优先级需 Root", palette, 12);
         box.addView(pLbl);
         final int[] prioVal = {cur.prio >= 1 && cur.prio <= 5 ? cur.prio : 3};
         LinearLayout pSeg = new LinearLayout(this);
@@ -1423,6 +1467,7 @@ public final class MainActivity extends Activity implements HotspotEngine.Listen
                 syncP.run();
             });
             pSeg.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            setAvailable(tv, root);
             pBtns[i] = tv;
         }
         syncP.run();
@@ -1452,9 +1497,11 @@ public final class MainActivity extends Activity implements HotspotEngine.Listen
             updated.mac = d.mac;
             updated.alias = aliasEt.getText().toString().trim();
             updated.note = noteEt.getText().toString().trim();
-            updated.downMbps = parseDoubleSafe(downEt.getText().toString());
-            updated.upMbps = parseDoubleSafe(upEt.getText().toString());
-            updated.prio = prioVal[0];
+            if (root) {
+                updated.downMbps = parseDoubleSafe(downEt.getText().toString());
+                updated.upMbps = parseDoubleSafe(upEt.getText().toString());
+                updated.prio = prioVal[0];
+            }
             dlg.dismiss();
             runAction(() -> engine.updateDeviceRule(updated));
         });
@@ -1469,11 +1516,12 @@ public final class MainActivity extends Activity implements HotspotEngine.Listen
         Dialog dlg = makeCleanDialog();
         LinearLayout box = UiFactory.card(this, palette);
         box.setBackground(palette.roundRect(this, palette.card, palette.strokeStrong, 16));
-        box.addView(UiFactory.title(this, "环境诊断报告", palette, 16));
+        box.addView(UiFactory.title(this, "网络与权限诊断", palette, 16));
+        box.addView(UiFactory.muted(this, "报告不含网络名称、密码、地址和原始日志。", palette, 11.5f));
 
         ScrollView sv = new ScrollView(this);
         TextView out = new TextView(this);
-        out.setText("正在采集运行环境…");
+        out.setText("正在检查网络、DNS 和权限…");
         out.setTypeface(Typeface.MONOSPACE);
         out.setTextSize(11.5f);
         out.setTextColor(palette.text);
@@ -1488,13 +1536,29 @@ public final class MainActivity extends Activity implements HotspotEngine.Listen
 
         LinearLayout actions = new LinearLayout(this);
         actions.setOrientation(LinearLayout.HORIZONTAL);
-        TextView copy = UiFactory.button(this, "复制报告", palette.panel, palette.stroke, palette.text, palette);
+        TextView export = UiFactory.button(this, "导出", palette.panel, palette.stroke, palette.text, palette);
+        TextView copy = UiFactory.button(this, "复制", palette.panel, palette.stroke, palette.text, palette);
         TextView close = UiFactory.button(this, "关闭", palette.primary, 0, palette.primaryInk, palette);
+        setAvailable(copy, false);
+        setAvailable(export, false);
+        export.setOnClickListener(v -> {
+            pendingReport = out.getText().toString();
+            Intent create = new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                    .addCategory(Intent.CATEGORY_OPENABLE).setType("text/plain")
+                    .putExtra(Intent.EXTRA_TITLE, "kitewifi-diagnostics.txt");
+            try {
+                startActivityForResult(create, SAVE_REPORT);
+            } catch (ActivityNotFoundException | SecurityException e) {
+                pendingReport = null;
+                toast("未能打开保存窗口，请复制报告");
+            }
+        });
         copy.setOnClickListener(v -> copyText("诊断报告", out.getText().toString()));
         close.setOnClickListener(v -> dlg.dismiss());
         LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         clp.rightMargin = dp(8);
         actions.addView(copy, clp);
+        actions.addView(export, clp);
         actions.addView(close, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         box.addView(actions);
 
@@ -1503,7 +1567,12 @@ public final class MainActivity extends Activity implements HotspotEngine.Listen
 
         actionExecutor.execute(() -> {
             String report = engine.runDoctor();
-            uiHandler.post(() -> out.setText(report));
+            uiHandler.post(() -> {
+                if (isDestroyed() || !dlg.isShowing()) return;
+                out.setText(report);
+                setAvailable(copy, true);
+                setAvailable(export, true);
+            });
         });
     }
 

@@ -74,6 +74,16 @@ public final class Models {
         }
     }
 
+    public enum RuleStatus {
+        NEEDS_ROOT("缺少 Root，无法应用规则"),
+        SAVED("配置已保存，等待提交"),
+        FAILED("规则执行失败，请检查 Root 和系统支持"),
+        SUBMITTED("规则已提交，实际效果未核实");
+
+        public final String label;
+        RuleStatus(String label) { this.label = label; }
+    }
+
     public static final class StatusSnapshot {
         public long ts = 0;
         public boolean active = false;
@@ -88,10 +98,10 @@ public final class Models {
         public List<TrafficSample> history = new ArrayList<>();
         public List<DeviceInfo> clients = new ArrayList<>();
         public PrivilegeMode privilegeMode = PrivilegeMode.NONE;
-        public boolean shizukuAvailable = false;
-        public boolean shizukuGranted = false;
+        public String shizukuStatus = "Shizuku · 检查中";
+        public String networkStatus = "正在检查默认网络";
+        public RuleStatus ruleStatus = RuleStatus.NEEDS_ROOT;
         public String shapingBackend = "未启用";
-        public boolean dataplaneActive = false;
         public long pssKb = 0;
         public boolean guardRunning = false;
         public List<String> logs = new ArrayList<>();

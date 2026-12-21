@@ -10,6 +10,7 @@ import com.halfkite.kwifi.core.Models.DeviceInfo;
 import com.halfkite.kwifi.core.Models.DeviceRule;
 import com.halfkite.kwifi.core.Models.HotspotConfig;
 import com.halfkite.kwifi.core.Models.PrivilegeMode;
+import com.halfkite.kwifi.core.Models.RuleStatus;
 import com.halfkite.kwifi.core.Models.StatusSnapshot;
 import com.halfkite.kwifi.core.Models.StealthConfig;
 import com.halfkite.kwifi.core.Models.TrafficSample;
@@ -55,7 +56,10 @@ public final class HotspotEngine {
     private final Map<String, long[]> lastDevBytes = new HashMap<>(); // ip -> [downBytes, upBytes, ts]
     private final CopyOnWriteArrayList<Listener> listeners = new CopyOnWriteArrayList<>();
 
+    private final NetworkDiagnostics networks;
     private ScheduledFuture<?> pollTask;
+    private boolean refreshQueued;
+    private RuleStatus lastSubmission = RuleStatus.SAVED;
     private volatile StatusSnapshot latestSnapshot = new StatusSnapshot();
     private volatile boolean guardRunning = false;
     private volatile boolean rulesDirty = true;
@@ -70,6 +74,7 @@ public final class HotspotEngine {
         this.appContext = context.getApplicationContext();
         this.store = store;
         this.priv = priv;
+        networks = new NetworkDiagnostics(appContext, this::requestRefresh);
         this.executor = Executors.newSingleThreadScheduledExecutor(r -> {
             Thread t = new Thread(r, "kwifi-engine");
             t.setDaemon(true);
@@ -79,8 +84,10 @@ public final class HotspotEngine {
             this.rules.putAll(store.getDeviceRules());
         }
         this.priv.setListener(mode -> {
-            addLog("权限模式切换为: " + mode.label);
-            rulesDirty = true;
+            if (mode != latestSnapshot.privilegeMode) {
+                addLog("权限模式切换为 " + mode.label);
+                rulesDirty = true;
+            }
             requestRefresh();
         });
     }
@@ -98,20 +105,19 @@ public final class HotspotEngine {
 
     public void setGuardRunning(boolean running) {
         this.guardRunning = running;
-        requestRefresh();
+        if (!running && listeners.isEmpty()) pausePolling();
+        else requestRefresh();
     }
 
     public void start() {
-        executor.execute(() -> {
-            priv.probeAll();
-            pollOnce();
-        });
+        executor.execute(priv::probeAll);
         resumePolling();
     }
 
     public void resumePolling() {
         synchronized (stateLock) {
             if (pollTask != null && !pollTask.isCancelled()) return;
+            networks.start();
             pollTask = executor.scheduleWithFixedDelay(this::safePoll, 0, 2000, TimeUnit.MILLISECONDS);
         }
     }
@@ -120,6 +126,7 @@ public final class HotspotEngine {
         if (guardRunning) return;
         synchronized (stateLock) {
             if (pollTask != null) {
+                networks.stop();
                 pollTask.cancel(false);
                 pollTask = null;
             }
@@ -127,7 +134,17 @@ public final class HotspotEngine {
     }
 
     public void requestRefresh() {
-        executor.execute(this::safePoll);
+        synchronized (stateLock) {
+            if (pollTask == null || refreshQueued) return;
+            refreshQueued = true;
+        }
+        executor.execute(() -> {
+            synchronized (stateLock) {
+                refreshQueued = false;
+                if (pollTask == null) return;
+            }
+            safePoll();
+        });
     }
 
     public void reprobePrivileges() {
@@ -165,9 +182,9 @@ public final class HotspotEngine {
         }
         if (wantOn) {
             HotspotConfig cfg = store.getHotspotConfig();
-            boolean noUplink = latestSnapshot.uplinkIface == null || latestSnapshot.uplinkIface.isEmpty();
+            boolean noUplink = networks.read(false).access != NetworkDiagnostics.Access.ONLINE;
             if (noUplink && !cfg.offlineHotspot) {
-                return ActionResult.fail("当前未联网，已关闭「未联网也能开启热点」；请在设置中开启该功能。");
+                return ActionResult.fail("系统尚未验证外网。请先联网或在设置中允许本地热点。");
             }
 
             String bandArg = "5".equals(cfg.band) ? "5" : "2.4";
@@ -189,35 +206,48 @@ public final class HotspotEngine {
                 }
             }
             if (!r.ok()) {
-                addLog("开启热点失败: " + r.out.trim());
-                return ActionResult.fail("开启热点失败: " + trimOneLine(r.out, "系统拒绝操作"));
+                return hotspotFailure("开启", r.code);
             }
             addLog(noUplink ? "已发送离线热点开启指令" : "已发送开启热点指令");
             rulesDirty = true;
             requestRefresh();
-            return ActionResult.success(noUplink ? "离线热点已开启（未联网本地模式）" : "热点已开启");
+            return ActionResult.success("已请求开启热点，请查看总览确认状态");
         } else {
             ExecResult r = priv.execPrivileged("cmd connectivity stop-tethering wifi", 5000);
             if (!r.ok()) {
                 r = priv.execPrivileged("cmd wifi stop-softap", 5000);
             }
             if (!r.ok()) {
-                addLog("关闭热点失败: " + r.out.trim());
-                return ActionResult.fail("关闭热点失败: " + trimOneLine(r.out, "系统拒绝操作"));
+                return hotspotFailure("关闭", r.code);
             }
-            addLog("热点已关闭");
+            addLog("已请求关闭热点");
             requestRefresh();
-            return ActionResult.success("热点已关闭");
+            return ActionResult.success("已请求关闭热点");
         }
+    }
+
+    private ActionResult hotspotFailure(String action, int code) {
+        String message = action + "热点失败（" + code + "），请检查权限或使用系统热点";
+        addLog(message);
+        return ActionResult.fail(message);
     }
 
     public ActionResult restartHotspot() {
         if (!priv.canControlHotspot()) {
             return ActionResult.fail("需要 Root 或 Shizuku 权限才可重启热点。");
         }
+        if (!store.getHotspotConfig().offlineHotspot
+                && networks.read(false).access != NetworkDiagnostics.Access.ONLINE) {
+            return ActionResult.fail("系统尚未验证外网，已保留当前热点");
+        }
         ActionResult stopRes = toggleHotspot(false);
         if (!stopRes.ok) return stopRes;
-        try { Thread.sleep(600); } catch (InterruptedException ignored) {}
+        try {
+            Thread.sleep(600);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return ActionResult.fail("重启已中断，请确认系统热点状态");
+        }
         return toggleHotspot(true);
     }
 
@@ -227,13 +257,17 @@ public final class HotspotEngine {
         cfg.password = password == null ? "" : password;
         cfg.band = (band == null || band.isEmpty()) ? "auto" : band;
         store.saveHotspotConfig(cfg);
-        addLog("已更新热点配置: " + cfg.ssid);
+        addLog("热点配置已保存到本机");
 
         if (priv.canControlHotspot()) {
             String bandArg = "5".equals(cfg.band) ? "5" : "2.4";
             if (cfg.password.length() >= 8) {
-                priv.execPrivileged("cmd wifi set-softap " + shellQuote(cfg.ssid)
+                ExecResult applied = priv.execPrivileged("cmd wifi set-softap " + shellQuote(cfg.ssid)
                         + " wpa2 " + shellQuote(cfg.password) + " -b " + bandArg, 4000);
+                if (!applied.ok()) {
+                    requestRefresh();
+                    return ActionResult.fail("配置已保存，系统未接受更改，请核对系统热点设置");
+                }
             }
             if (latestSnapshot.active) {
                 return restartHotspot();
@@ -244,6 +278,7 @@ public final class HotspotEngine {
     }
 
     public ActionResult updateBandwidthPolicy(double totalMbps, int hostPrio) {
+        if (!priv.canShapeAndBlock()) return ActionResult.fail("带宽策略需要 Root");
         HotspotConfig cfg = store.getHotspotConfig();
         cfg.totalMbps = Math.max(0, totalMbps);
         cfg.hostPrio = Math.max(1, Math.min(5, hostPrio));
@@ -251,31 +286,33 @@ public final class HotspotEngine {
         rulesDirty = true;
         addLog("带宽策略已更新: 总上限 " + (cfg.totalMbps <= 0 ? "自动" : cfg.totalMbps + " Mbps") + " · 本机 P" + cfg.hostPrio);
         requestRefresh();
-        return ActionResult.success("带宽策略已更新");
+        return ActionResult.success(RuleStatus.SAVED.label);
     }
 
     public ActionResult updateStealth(StealthConfig stealth) {
+        if (!priv.canStealthRewrite()) return ActionResult.fail("修改规则需要 Root");
         store.saveStealthConfig(stealth);
         rulesDirty = true;
         addLog("隐身配置已更新: IPv6=" + stealth.blockIpv6
                 + " 组播=" + stealth.blockMulticast
                 + " TTL=" + (stealth.ttlMode == 0 ? "关闭" : stealth.ttlMode));
-        if (!priv.canStealthRewrite() && (stealth.blockIpv6 || stealth.blockMulticast || stealth.ttlMode != 0)) {
-            requestRefresh();
-            return ActionResult.fail("已保存配置；数据面隐身改写需要 Root 权限。");
-        }
         requestRefresh();
-        return ActionResult.success("隐身模式已更新");
+        return ActionResult.success(RuleStatus.SAVED.label);
     }
 
     public ActionResult updateDeviceRule(DeviceRule rule) {
         if (rule == null || rule.mac == null || rule.mac.trim().isEmpty()) {
             return ActionResult.fail("无效 MAC 地址");
         }
+        boolean root = priv.canShapeAndBlock();
         String mac = ConfigStore.normalizeMac(rule.mac);
         synchronized (stateLock) {
             DeviceRule existing = rules.get(mac);
             if (existing == null) existing = new DeviceRule();
+            if (!root && (rule.blocked != existing.blocked || rule.downMbps != existing.downMbps
+                    || rule.upMbps != existing.upMbps || rule.prio != existing.prio)) {
+                return ActionResult.fail("修改设备规则需要 Root");
+            }
             existing.mac = mac;
             existing.alias = rule.alias == null ? "" : rule.alias.trim();
             existing.note = rule.note == null ? "" : rule.note.trim();
@@ -288,12 +325,8 @@ public final class HotspotEngine {
         }
         rulesDirty = true;
         addLog("已更新设备规则: " + mac + (rule.blocked ? " [封禁]" : ""));
-        if (!priv.canShapeAndBlock() && (rule.blocked || rule.downMbps > 0 || rule.upMbps > 0)) {
-            requestRefresh();
-            return ActionResult.fail("备注已保存；封禁与限速执行需要 Root 权限。");
-        }
         requestRefresh();
-        return ActionResult.success("设备规则已保存");
+        return ActionResult.success(root ? RuleStatus.SAVED.label : "设备备注已保存");
     }
 
     public ActionResult deleteDeviceRecord(String mac) {
@@ -310,33 +343,29 @@ public final class HotspotEngine {
     }
 
     public String runDoctor() {
-        StringBuilder sb = new StringBuilder();
-        sb.append("kitewifi Android ").append(BuildConfig.VERSION_NAME).append('\n');
-        sb.append("设备型号: ").append(Build.MANUFACTURER).append(' ').append(Build.MODEL)
-                .append(" (Android ").append(Build.VERSION.RELEASE).append(" / SDK ").append(Build.VERSION.SDK_INT).append(")\n");
-        sb.append("权限模式: ").append(priv.getMode().label)
-                .append(" (Shizuku 服务=").append(priv.isShizukuAvailable() ? "在线" : "未运行")
-                .append(", 授权=").append(priv.isShizukuGranted() ? "已授" : "未授").append(")\n");
-        StatusSnapshot s = latestSnapshot;
-        sb.append("热点状态: ").append(s.active ? "开启" : "关闭")
-                .append(" | AP网卡=").append(s.apIface.isEmpty() ? "未检测到" : s.apIface)
-                .append(" | 上行=").append(s.uplinkIface.isEmpty() ? "—" : s.uplinkIface).append('\n');
-        sb.append("数据面引擎: ").append(detectedShapingBackend).append('\n');
+        NetworkDiagnostics.Result network = networks.read(true);
+        return formatReport(latestSnapshot, network, priv.getMode(), priv.shizukuStatus(), Build.VERSION.SDK_INT);
+    }
 
-        Debug.MemoryInfo mi = new Debug.MemoryInfo();
-        Debug.getMemoryInfo(mi);
-        long javaHeapKb = (Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) / 1024;
-        sb.append(String.format(Locale.ROOT, "内存占用: Total PSS=%.1f MB (%d KB) | Java Heap=%.1f MB\n",
-                mi.getTotalPss() / 1024.0, mi.getTotalPss(), javaHeapKb / 1024.0));
-
-        if (priv.canReadArpFull()) {
-            ExecResult tools = priv.execPrivileged(
-                    "for c in su ip iptables ip6tables tc; do which $c 2>/dev/null || echo \"missing:$c\"; done", 2500);
-            sb.append("工具链检测:\n").append(tools.out.trim()).append('\n');
-        } else {
-            sb.append("工具链检测: 无 Root/Shizuku，跳过系统命令探测\n");
-        }
-        return sb.toString();
+    // Only include application-defined labels, counts and version numbers. Never include log or shell output.
+    static String formatReport(StatusSnapshot s, NetworkDiagnostics.Result network,
+                               PrivilegeMode mode, String shizuku, int sdk) {
+        String hotspot = s.ts == 0 ? "尚未采样" : !s.active ? "未检测到，请在系统设置中确认"
+                : s.apIface.isEmpty() ? "已检测到，接口不可见" : "已检测到热点接口";
+        int online = 0;
+        for (DeviceInfo device : s.clients) if (device.online) online++;
+        return "kitewifi Android " + BuildConfig.VERSION_NAME + " · SDK " + sdk
+                + "\n\n手机默认网络\n" + network.summary()
+                + "\nDNS · " + network.dns.label
+                + "\n" + network.access.suggestion
+                + "\n\n热点 · " + hotspot
+                + "\n可见在线设备 · " + online + " 台"
+                + "\n手机的验证结果不代表访客设备能上网。"
+                + "\n\n权限 · " + mode.label
+                + "\n" + shizuku
+                + "\n规则 · " + (mode == PrivilegeMode.ROOT ? s.ruleStatus : RuleStatus.NEEDS_ROOT).label
+                + "\n后台守护 · " + (s.guardRunning ? "运行中" : "未运行")
+                + "\n应用内存 · " + s.pssKb / 1024 + " MB";
     }
 
     private void safePoll() {
@@ -385,11 +414,12 @@ public final class HotspotEngine {
         Map<String, NeighborEntry> discovered = discoverNeighbors(mode, ifaceState.apIface);
 
         // Apply/sync iptables/tc rules if dirty and Root is available
-        if (mode == PrivilegeMode.ROOT && (rulesDirty || active)) {
-            if (rulesDirty) {
-                syncKernelRules(ifaceState.apIface, ifaceState.uplinkIface, cfg, stealth, discovered);
-                rulesDirty = false;
-            }
+        if (mode == PrivilegeMode.ROOT && rulesDirty) {
+            rulesDirty = false;
+            lastSubmission = RuleStatus.FAILED;
+            ExecResult submission = syncKernelRules(ifaceState.apIface, ifaceState.uplinkIface, cfg, stealth, discovered);
+            // A shell exit code cannot confirm each individual rule.
+            if (submission.ok()) lastSubmission = RuleStatus.SUBMITTED;
         } else if (mode != PrivilegeMode.ROOT) {
             detectedShapingBackend = "未启用（需 Root）";
         }
@@ -424,11 +454,12 @@ public final class HotspotEngine {
         snap.band = cfg.band;
         snap.inBps = inBps;
         snap.outBps = outBps;
-        snap.privilegeMode = mode;
-        snap.shizukuAvailable = priv.isShizukuAvailable();
-        snap.shizukuGranted = priv.isShizukuGranted();
+        snap.privilegeMode = priv.getMode();
+        snap.shizukuStatus = priv.shizukuStatus();
+        snap.networkStatus = networks.read(false).summary();
         snap.shapingBackend = detectedShapingBackend;
-        snap.dataplaneActive = (mode == PrivilegeMode.ROOT) && active;
+        snap.ruleStatus = snap.privilegeMode != PrivilegeMode.ROOT ? RuleStatus.NEEDS_ROOT
+                : rulesDirty ? RuleStatus.SAVED : lastSubmission;
         snap.pssKb = mi.getTotalPss();
         snap.guardRunning = guardRunning;
         snap.clients = clients;
@@ -516,7 +547,7 @@ public final class HotspotEngine {
         return out;
     }
 
-    private void syncKernelRules(
+    private ExecResult syncKernelRules(
             String apIface,
             String uplinkIface,
             HotspotConfig cfg,
@@ -657,7 +688,7 @@ public final class HotspotEngine {
                 }
             }
         }
-        priv.execRootOnly(script.toString(), 5000);
+        return priv.execRootOnly(script.toString(), 5000);
     }
 
     private IfaceState detectInterfaces(PrivilegeMode mode) {
@@ -814,13 +845,6 @@ public final class HotspotEngine {
     private static String shellQuote(String s) {
         if (s == null) return "''";
         return "'" + s.replace("'", "'\"'\"'") + "'";
-    }
-
-    private static String trimOneLine(String raw, String fallback) {
-        if (raw == null) return fallback;
-        String s = raw.replace('\n', ' ').trim();
-        if (s.isEmpty()) return fallback;
-        return s.length() > 100 ? s.substring(0, 100) : s;
     }
 
     // ---------------- Pure Static Parsers (Unit-Testable) ----------------
