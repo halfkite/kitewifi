@@ -154,19 +154,11 @@ body {
 }
 
 .brand-mark {
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
-  background: var(--primary);
-  color: var(--primary-ink);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+  flex: none;
 }
 
 body.hotspot-on .brand-mark {
-  background: var(--ok);
-  color: #FFFFFF;
+  filter: drop-shadow(0 0 4px color-mix(in srgb, var(--ok) 45%, transparent));
 }
 
 .brand-name {
@@ -333,6 +325,16 @@ button:disabled {
   background: var(--warn-bg);
 }
 
+#installBanner {
+  flex-wrap: wrap;
+  background: color-mix(in srgb, #268aff 10%, var(--field));
+  border-color: color-mix(in srgb, #268aff 42%, var(--stroke));
+  padding: 14px 18px;
+}
+#installBanner .banner-text { flex: 1 1 280px; gap: 4px; }
+#installBanner b { color: var(--text); font-size: 15px; }
+#installLocal { color: white; background: #185cd4; border-color: transparent; }
+#installLocal:hover { background: #154eb4; }
 .banner-text {
   display: flex;
   flex-direction: column;
@@ -1228,6 +1230,29 @@ select:focus, #cRetry:focus, input[type="text"]:focus, input[type="password"]:fo
 #viewApps :is(input:not(.switch),select), #appForm :is(input,select) {background:var(--field);border:1px solid var(--stroke-strong);border-radius:7px;padding:7px 9px;color:var(--text);font:inherit}
 .app-pool input, #appForm :is(input,select) {width:112px}
 #appsSearch {flex:1; min-width:140px}
+.fs-layout{display:flex;gap:24px;flex-wrap:wrap;align-items:center}
+.fs-layout>div:first-child{flex:1;min-width:260px}
+#fsConfig{border:0;margin:0;padding:0;min-width:0}
+#fsConfig .fs-password{flex-wrap:wrap;justify-content:flex-start;gap:6px}
+#fsConfig .fs-password label{border:0;padding:0;margin-right:auto}
+#fsConfig .fs-password #fsPass{flex:1 1 135px;width:0;background:var(--field);color:var(--text);border:1px solid var(--stroke);padding:8px;border-radius:8px}
+#fsConfig .fs-password button{white-space:nowrap}
+#fsConfig .hint,#fsHint{margin:6px 0 10px;line-height:1.55}
+#fsCountdown:not([hidden]){display:block;margin:10px 0;font-variant-numeric:tabular-nums}
+#fsMinutes{width:100px;padding:7px}
+#fsConfig label,#fsConfig .app-line,#fsRows div{display:flex;justify-content:space-between;align-items:center;gap:10px;border-bottom:1px solid var(--stroke);padding:13px 0}
+#fsFolder,#fsUrl,#fsRows{overflow-wrap:anywhere}
+#fsConfig select{min-width:0;width:60%;background:var(--field);color:var(--text);border:1px solid var(--stroke);padding:8px;border-radius:8px}
+#fsCode{width:260px;text-align:center;font-size:13px}
+#fsQr{width:192px;border-radius:10px}
+#fsUrl{display:block;margin:10px 0;user-select:all}
+#fsError{color:var(--danger)}
+#fsDisks{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+#fsConfig #fsDisks label{justify-content:flex-start}
+#fsExclude{width:100%;font:inherit;border:1px solid var(--stroke);border-radius:8px;padding:10px;background:var(--field);color:var(--text)}
+#fsLocal{display:block;overflow-wrap:anywhere;user-select:all;margin:10px 0}
+#fsCode p{margin:12px 0 4px}
+#fsRows small{white-space:nowrap}
 .apps-grid {display:grid;grid-template-columns:minmax(120px,1.7fr) minmax(85px,1fr) minmax(110px,1fr) 58px 148px;gap:8px;align-items:center;padding:13px 0; border-bottom:1px solid var(--stroke);font-size:12px;font-variant-numeric:tabular-nums}
 .apps-grid strong,.apps-grid small {display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .apps-grid small {color:var(--muted);margin-top:3px}

@@ -3,6 +3,7 @@ $root = Split-Path $PSScriptRoot -Parent
 $out = Join-Path $PSScriptRoot 'embedded.h'
 
 $items = @(
+  @{ name = 'res_brand_svg'; path = Join-Path $root 'android\netstack\share\brand.svg' },
   @{ name = 'res_index_html'; path = Join-Path $root 'ui\index.html' },
   @{ name = 'res_qr_js';      path = Join-Path $root 'ui\vendor\qrcodegen.js' },
   @{ name = 'res_app_js';     path = Join-Path $root 'ui\app.js' },

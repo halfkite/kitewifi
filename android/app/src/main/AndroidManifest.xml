@@ -53,6 +53,10 @@
             </intent-filter>
         </activity>
 
+        <service android:name=".FileShareService" android:exported="false" android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="user_started_local_folder_sharing" />
+        </service>
         <service android:name=".AppVpn" android:exported="false"
             android:permission="android.permission.BIND_VPN_SERVICE"
             android:foregroundServiceType="specialUse">

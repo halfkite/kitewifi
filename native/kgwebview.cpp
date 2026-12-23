@@ -42,7 +42,11 @@ static HBRUSH g_bgBrush = NULL;
 static bool g_ready = false;
 static bool g_failed = false;
 static bool g_retriedFresh = false;
-static HRESULT g_lastError = S_OK;
+extern "C" void kwifi_webview_log(const char *stage,HRESULT hr);
+static unsigned generation;
+static constexpr UINT_PTR initTimer=1;
+static constexpr UINT initTimeoutMs=20000;
+static constexpr UINT retryMessage=WM_APP+21;
 
 static void resize_webview(void)
 {
@@ -70,32 +74,45 @@ static bool retry_with_fresh_profile(HRESULT err)
     g_retriedFresh = true;
 
     wchar_t tmp[MAX_PATH] = {0};
-    GetTempPathW(MAX_PATH, tmp);
+    DWORD len=GetTempPathW(MAX_PATH,tmp);
+    if (!len || len>=MAX_PATH) return false;
     wchar_t fresh[MAX_PATH * 2];
     _snwprintf(fresh, MAX_PATH * 2, L"%sKwifi-wv2-%lu-%lu",
                tmp, (unsigned long)GetCurrentProcessId(), (unsigned long)GetTickCount());
-    CreateDirectoryW(fresh, NULL);
+    if (!CreateDirectoryW(fresh, NULL)) {
+        kwifi_webview_log("temporary profile",HRESULT_FROM_WIN32(GetLastError()));
+        return false;
+    }
 
     wchar_t msg[256];
-    _snwprintf(msg, 256, L"正在重置界面缓存重试 (0x%08lX)…", (unsigned long)err);
+    _snwprintf(msg, 256, L"正在使用临时目录重新打开界面 (0x%08lX)…", (unsigned long)err);
     set_status_text(msg);
 
     return init_webview(g_dllPath.c_str(), fresh);
 }
 
-static void handle_async_failure(HRESULT result)
+static void finish_failure(HRESULT result)
 {
-    if (retry_with_fresh_profile(result)) return;
-
+    KillTimer(g_hwnd,initTimer);
+    ++generation;
     g_failed = true;
-    g_lastError = result;
+    kwifi_webview_log("initialization failed",result);
     wchar_t msg[512];
     _snwprintf(msg, 512,
                L"界面组件 WebView2 初始化失败 (0x%08lX)。\n\n"
                L"本地服务 %ls 仍在运行，可在浏览器中访问该地址，\n"
-               L"或关闭后删除界面缓存目录再重试。",
+               L"也可关闭窗口后从托盘重新打开。",
                (unsigned long)result, g_url.c_str());
     set_status_text(msg);
+}
+
+static void handle_async_failure(HRESULT result)
+{
+    if (!g_hwnd || g_failed || g_ready) return;
+    kwifi_webview_log("initialization error",result);
+    // Return from the COM callback before starting another environment.
+    if (g_retriedFresh || !PostMessageW(g_hwnd,retryMessage,generation,result))
+        finish_failure(result);
 }
 
 /* ---------------- COM helpers (no WRL under MinGW) ---------------- */
@@ -156,9 +173,14 @@ public:
 
 class ControllerHandler : public Handler<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>
 {
+    unsigned attempt=generation;
 public:
     HRESULT STDMETHODCALLTYPE Invoke(HRESULT result, ICoreWebView2Controller *controller) override
     {
+        if (attempt!=generation) {
+            if(controller)controller->Close();
+            return S_OK;
+        }
         if (FAILED(result) || !controller) {
             handle_async_failure(FAILED(result) ? result : E_FAIL);
             return S_OK;
@@ -171,7 +193,14 @@ public:
 
         g_controller = controller;
         g_controller->AddRef();
-        controller->get_CoreWebView2(&g_webview);
+        HRESULT hr=controller->get_CoreWebView2(&g_webview);
+        if(FAILED(hr)||!g_webview){
+            g_controller->Close();
+            g_controller->Release();
+            g_controller=nullptr;
+            handle_async_failure(FAILED(hr)?hr:E_FAIL);
+            return S_OK;
+        }
 
         resize_webview();
         g_controller->put_IsVisible(TRUE);
@@ -204,22 +233,28 @@ public:
             g_webview->Navigate(g_url.c_str());
         }
 
+        KillTimer(g_hwnd,initTimer);
         g_ready = true;
+        kwifi_webview_log("controller ready",S_OK);
         return S_OK;
     }
 };
 
 class EnvironmentHandler : public Handler<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>
 {
+    unsigned attempt=generation;
 public:
     HRESULT STDMETHODCALLTYPE Invoke(HRESULT result, ICoreWebView2Environment *env) override
     {
+        if (attempt!=generation) return S_OK;
         if (FAILED(result) || !env) {
             handle_async_failure(FAILED(result) ? result : E_FAIL);
             return S_OK;
         }
         if (!g_hwnd || !IsWindow(g_hwnd)) return S_OK;
-        HRESULT hr = env->CreateCoreWebView2Controller(g_hwnd, new ControllerHandler());
+        auto *handler=new ControllerHandler();
+        HRESULT hr = env->CreateCoreWebView2Controller(g_hwnd, handler);
+        handler->Release();
         if (FAILED(hr)) {
             handle_async_failure(hr);
         }
@@ -267,6 +302,13 @@ static void paint_status(HWND hwnd)
 static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 {
     switch (msg) {
+    case retryMessage:
+        if(wp==generation&&!g_ready&&!g_failed&&!retry_with_fresh_profile((HRESULT)lp))
+            finish_failure((HRESULT)lp);
+        return 0;
+    case WM_TIMER:
+        if(wp==initTimer&&!g_ready&&!g_failed)finish_failure(HRESULT_FROM_WIN32(ERROR_TIMEOUT));
+        return 0;
     case WM_SIZE:
         resize_webview();
         return 0;
@@ -290,7 +332,8 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 
 static bool init_webview(const wchar_t *dllPath, const wchar_t *userDataDir)
 {
-    HMODULE loader = LoadLibraryW(dllPath);
+    static HMODULE loader = NULL;
+    if (!loader) loader = LoadLibraryW(dllPath);
     if (!loader) return false;
 
     auto create = (CreateEnvFn)GetProcAddress(loader, "CreateCoreWebView2EnvironmentWithOptions");
@@ -298,8 +341,13 @@ static bool init_webview(const wchar_t *dllPath, const wchar_t *userDataDir)
 
     std::wstring data = userDataDir ? userDataDir : L"";
     g_userData = data;
-    return SUCCEEDED(create(nullptr, data.empty() ? nullptr : data.c_str(),
-                            nullptr, new EnvironmentHandler()));
+    ++generation;
+    SetTimer(g_hwnd,initTimer,initTimeoutMs,nullptr);
+    auto *handler=new EnvironmentHandler();
+    HRESULT hr=create(nullptr,data.empty()?nullptr:data.c_str(),nullptr,handler);
+    handler->Release();
+    if(FAILED(hr))handle_async_failure(hr);
+    return true;
 }
 
 /* ---------------- exported API ---------------- */
@@ -316,14 +364,14 @@ __declspec(dllexport) HWND kg_webview_open(HINSTANCE inst, const wchar_t *url,
         return g_hwnd;
     }
 
-    CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    static const HRESULT apartment=CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    if(FAILED(apartment)){kwifi_webview_log("COM",apartment);return NULL;}
 
     g_url = url ? url : L"";
     g_dllPath = dllPath ? dllPath : L"";
     g_ready = false;
     g_failed = false;
     g_retriedFresh = false;
-    g_lastError = S_OK;
     g_statusMsg = L"正在加载 kitewifi 界面…";
 
     if (!g_bgBrush) {
@@ -359,6 +407,9 @@ __declspec(dllexport) HWND kg_webview_open(HINSTANCE inst, const wchar_t *url,
                              x, y, w, h, NULL, NULL, inst, NULL);
     if (!g_hwnd) return NULL;
 
+    // Set both handles before Explorer creates the taskbar button.
+    if (wc.hIcon) SendMessageW(g_hwnd, WM_SETICON, ICON_BIG, (LPARAM)wc.hIcon);
+    if (wc.hIconSm) SendMessageW(g_hwnd, WM_SETICON, ICON_SMALL, (LPARAM)wc.hIconSm);
     ShowWindow(g_hwnd, SW_SHOW);
     UpdateWindow(g_hwnd);
 
@@ -375,17 +426,6 @@ __declspec(dllexport) BOOL kg_webview_alive(void)
     return g_hwnd && IsWindow(g_hwnd) ? TRUE : FALSE;
 }
 
-/* why the controller never appeared; the caller retries before reporting it */
-__declspec(dllexport) BOOL kg_webview_failed(void)
-{
-    return g_failed ? TRUE : FALSE;
-}
-
-__declspec(dllexport) long kg_webview_last_error(void)
-{
-    return (long)g_lastError;
-}
-
 __declspec(dllexport) void kg_webview_show(void)
 {
     if (!g_hwnd || !IsWindow(g_hwnd)) return;
@@ -395,6 +435,8 @@ __declspec(dllexport) void kg_webview_show(void)
 
 __declspec(dllexport) void kg_webview_close(void)
 {
+    ++generation;
+    if(g_hwnd)KillTimer(g_hwnd,initTimer);
     if (g_webview) {
         g_webview->Release();
         g_webview = nullptr;

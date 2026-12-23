@@ -23,6 +23,7 @@
 #include <windows.h>
 #include <shellapi.h>
 #include <shlobj.h>
+#include "app_identity.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -31,6 +32,7 @@
 #include <stdarg.h>
 
 #include "version.h"
+#include "install_info.h"
 #include "server.h"
 #include "autostart.h"
 
@@ -46,12 +48,11 @@
 extern HWND kg_webview_open(HINSTANCE inst, const wchar_t *url,
                             const wchar_t *userDataDir, const wchar_t *dllPath);
 extern BOOL kg_webview_alive(void);
-extern BOOL kg_webview_failed(void);
-extern long kg_webview_last_error(void);
 extern void kg_webview_show(void);
 extern void kg_webview_close(void);
 
 static unsigned short g_port = 17899;
+static wchar_t g_portProperty[64];
 static HICON g_icon = NULL;
 static BOOL g_trayAdded = FALSE;
 static UINT g_wmTaskbarCreated = 0;
@@ -60,6 +61,101 @@ static HANDLE g_instanceMutex = NULL;
 static wchar_t g_root[MAX_PATH];
 static wchar_t g_data[MAX_PATH];
 static wchar_t g_exe[MAX_PATH];
+static volatile LONG installBusy;
+static PVOID volatile installProcess;
+static HANDLE handoffReady, handoffProcess;
+static void logf_(const char *fmt, ...);
+
+static void handoff_name(wchar_t *name, DWORD pid)
+{
+    swprintf(name,64,L"Local\\KitewifiReady-%lu",pid);
+}
+
+/* Use the original desktop process's token and a known working directory.
+   Keep the portable console alive until the successor checks its own access. */
+static BOOL begin_handoff(const wchar_t *exe)
+{
+    wchar_t name[64],dir[MAX_PATH*2],cmd[MAX_PATH*2+80];
+    DWORD parent=GetCurrentProcessId();
+    handoff_name(name,parent);
+    lstrcpynW(dir,exe,MAX_PATH*2);
+    wchar_t *slash=wcsrchr(dir,L'\\');
+    if(!slash || handoffReady)return FALSE;
+    *slash=0;
+    HANDLE ready=CreateEventW(NULL,TRUE,FALSE,name);
+    if(!ready)return FALSE;
+    if(GetLastError()==ERROR_ALREADY_EXISTS){CloseHandle(ready);return FALSE;}
+    swprintf(cmd,MAX_PATH*2+80,L"\"%ls\" --takeover --handoff %lu",exe,parent);
+    STARTUPINFOW si={0};si.cb=sizeof si;
+    PROCESS_INFORMATION pi={0};
+    if(!CreateProcessW(exe,cmd,NULL,NULL,FALSE,0,NULL,dir,&si,&pi)){
+        CloseHandle(ready);
+        return FALSE;
+    }
+    CloseHandle(pi.hThread);
+    handoffReady=ready;
+    handoffProcess=pi.hProcess;
+    return TRUE;
+}
+
+/* WebView can request only this executable's interactive installer. */
+void kwifi_install_action(const char *action,char *out,size_t cap)
+{
+    install_info info=kw_install_info();
+    if (!strcmp(action,"install")) {
+        if (info.kind==KW_CURRENT || info.kind==KW_NEWER) {
+            snprintf(out,cap,"{\"error\":\"已安装相同或更高版本\"}");
+            return;
+        }
+        if (!InterlockedCompareExchange(&installBusy,1,0)) {
+            SHELLEXECUTEINFOW se={0};
+            se.cbSize=sizeof se;
+            se.fMask=SEE_MASK_NOCLOSEPROCESS|SEE_MASK_NOASYNC;
+            se.lpVerb=L"runas";
+            se.lpFile=g_exe;
+            se.lpParameters=L"--install-local";
+            se.nShow=SW_SHOWNORMAL;
+            if (!ShellExecuteExW(&se) || !se.hProcess) {
+                DWORD e=GetLastError();
+                InterlockedExchange(&installBusy,0);
+                snprintf(out,cap,"{\"error\":\"%s\"}",e==ERROR_CANCELLED?"已取消安装，仍可继续使用便携版":"无法打开安装向导");
+                return;
+            }
+            InterlockedExchangePointer(&installProcess,se.hProcess);
+        }
+    }
+    const char *kinds[]={"absent","repair","older","current","newer"};
+    snprintf(out,cap,"{\"ok\":true,\"kind\":\"%s\",\"current\":\"%s\",\"installedVersion\":\"%ls\",\"busy\":%s}",
+             kinds[info.kind],APP_VERSION,info.version,installBusy?"true":"false");
+}
+
+static void check_install_result(HWND owner)
+{
+    if(handoffReady){
+        BOOL ended=WaitForSingleObject(handoffProcess,0)==WAIT_OBJECT_0;
+        if(!ended && WaitForSingleObject(handoffReady,0)!=WAIT_OBJECT_0)return;
+        CloseHandle(handoffReady);CloseHandle(handoffProcess);
+        handoffReady=handoffProcess=NULL;
+        InterlockedExchange(&installBusy,0);
+        if(ended){
+            logf_("handoff: successor failed preflight, keeping portable UI");
+            MessageBoxW(owner,L"安装已完成，但新版未能接管。当前窗口已保留，请稍后从开始菜单打开 kitewifi。",APP_TITLE,MB_ICONWARNING);
+        }else PostMessageW(owner,WM_APP_HANDOVER,0,0);
+        return;
+    }
+    HANDLE h=InterlockedCompareExchangePointer(&installProcess,NULL,NULL);
+    if (!h || WaitForSingleObject(h,0)!=WAIT_OBJECT_0) return;
+    DWORD code=ERROR_CANCELLED;
+    GetExitCodeProcess(h,&code);
+    InterlockedExchangePointer(&installProcess,NULL);
+    CloseHandle(h);
+    if (code!=0) {InterlockedExchange(&installBusy,0);return;}
+    install_info info=kw_install_info();
+    if (!_wcsicmp(info.path,g_exe)) {InterlockedExchange(&installBusy,0);return;}
+    if ((info.kind==KW_CURRENT || info.kind==KW_NEWER) && begin_handoff(info.path))return;
+    InterlockedExchange(&installBusy,0);
+    MessageBoxW(owner,L"安装成功，但启动失败。请从开始菜单打开 kitewifi。",APP_TITLE,MB_ICONWARNING);
+}
 static wchar_t g_asResult[MAX_PATH * 2];
 static HINSTANCE g_inst = NULL;
 
@@ -183,26 +279,39 @@ static BOOL start_service(void)
     if (g_data[0]) lstrcpynW(dataDir, g_data, MAX_PATH * 2);
     else compute_data_dir(dataDir, MAX_PATH * 2);
 
-    int port = (int)g_port;
-    wchar_t *penv = _wgetenv(L"KWIFI_PORT");
-    if (penv && *penv) port = _wtoi(penv);
-
-    srv_start(g_inst, g_root, dataDir, port);
+    int port = srv_start(g_inst, g_root, dataDir, g_port);
+    logf_("console: requested=%u bound=%d", (unsigned)g_port, port);
+    if (!port) return FALSE;
+    g_port = (unsigned short)port;
+    if (g_hwnd) SetPropW(g_hwnd, g_portProperty, (HANDLE)(UINT_PTR)g_port);
     g_serviceStarted = 1;
     return TRUE;
 }
 
 /* ---------------- paths & directory helpers ---------------- */
 
+static DWORD process_integrity(void)
+{
+    HANDLE token;
+    if (!OpenProcessToken(GetCurrentProcess(),TOKEN_QUERY,&token))return 0;
+    union {TOKEN_MANDATORY_LABEL label; BYTE buf[sizeof(TOKEN_MANDATORY_LABEL)+SECURITY_MAX_SID_SIZE];} data;
+    DWORD len=0,level=0;
+    if(GetTokenInformation(token,TokenIntegrityLevel,&data,sizeof data,&len)){
+        PSID sid=data.label.Label.Sid;
+        level=*GetSidSubAuthority(sid,*GetSidSubAuthorityCount(sid)-1);
+    }
+    CloseHandle(token);
+    return level;
+}
+
 static int dir_writable(const wchar_t *dir)
 {
     wchar_t probe[MAX_PATH * 2];
-    _snwprintf(probe, MAX_PATH * 2, L"%s\\.writable", dir);
-    HANDLE h = CreateFileW(probe, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS,
-                           FILE_ATTRIBUTE_TEMPORARY, NULL);
+    _snwprintf(probe, MAX_PATH * 2, L"%s\\.writable-%lu", dir,GetCurrentProcessId());
+    HANDLE h = CreateFileW(probe, GENERIC_WRITE|DELETE, 0, NULL, CREATE_NEW,
+                           FILE_ATTRIBUTE_TEMPORARY|FILE_FLAG_DELETE_ON_CLOSE, NULL);
     if (h == INVALID_HANDLE_VALUE) return 0;
     CloseHandle(h);
-    DeleteFileW(probe);
     return 1;
 }
 
@@ -299,8 +408,24 @@ static int do_autostart_cli(const wchar_t *mode, const wchar_t *sid)
 
 /* ---------------- interface window ---------------- */
 
+static BOOL prepare_profile(wchar_t *profile)
+{
+    swprintf(profile,MAX_PATH*2,L"%ls\\webview",g_data);
+    mkdirs(profile);
+    return dir_writable(profile);
+}
+
+void kwifi_webview_log(const char *stage, HRESULT hr)
+{
+    logf_("webview: %s (0x%08lX)",stage,(unsigned long)hr);
+}
+
 static void open_ui(void)
 {
+    if (!g_serviceStarted) {
+        MessageBoxW(NULL, L"本机管理服务未能启动，请退出后重试。", APP_TITLE, MB_ICONERROR);
+        return;
+    }
     if (kg_webview_alive()) {
         kg_webview_show();
         logf_("open_ui: existing window raised");
@@ -311,14 +436,10 @@ static void open_ui(void)
     _snwprintf(url, 128, L"http://127.0.0.1:%u/", (unsigned)g_port);
 
     wchar_t profile[MAX_PATH * 2];
-    _snwprintf(profile, MAX_PATH * 2, L"%s\\webview", g_data);
-    mkdirs(profile);
-    if (GetFileAttributesW(profile) == INVALID_FILE_ATTRIBUTES) {
-        wchar_t appdata[MAX_PATH] = {0};
-        if (GetEnvironmentVariableW(L"LOCALAPPDATA", appdata, MAX_PATH) > 0 && appdata[0]) {
-            _snwprintf(profile, MAX_PATH * 2, L"%s\\Kwifi\\webview", appdata);
-            mkdirs(profile);
-        }
+    if (!prepare_profile(profile)) {
+        logf_("open_ui: profile not writable (error %lu)",GetLastError());
+        MessageBoxW(NULL,L"无法写入界面数据目录。请从开始菜单重新打开 kitewifi，或检查数据目录权限。",APP_TITLE,MB_ICONERROR);
+        return;
     }
     logf_("open_ui: profile %ls", profile);
 
@@ -333,51 +454,8 @@ static void open_ui(void)
     }
 
     logf_("open_ui: creating webview window");
-    HWND ui = kg_webview_open(g_inst, url, profile, loader);
-
-    for (int i = 0; i < 80 && !kg_webview_alive() && !kg_webview_failed(); i++) Sleep(100);
-
-    if (!kg_webview_alive() && !kg_webview_failed()) {
-        wchar_t msg[1024];
-        _snwprintf(msg, 1024,
-                   L"WebView2 在 8 秒内没有初始化完成。\n\n"
-                   L"请确认已安装 Microsoft Edge WebView2 Runtime（Windows 11 自带）。\n"
-                   L"若反复出现，删除下面的目录后重启程序：\n%ls\n",
-                   profile);
-        MessageBoxW(NULL, msg, APP_TITLE, MB_ICONERROR | MB_OK);
-        logf_("open_ui: webview did not initialise in 8s");
-        return;
-    }
-
-    if (kg_webview_failed()) {
-        logf_("open_ui: webview failed (0x%08lX), retrying with a fresh profile",
-              (unsigned long)kg_webview_last_error());
-        kg_webview_close();
-
-        wchar_t fresh[MAX_PATH * 2];
-        _snwprintf(fresh, MAX_PATH * 2, L"%s-%lu", profile, (unsigned long)GetCurrentProcessId());
-        mkdirs(fresh);
-        ui = kg_webview_open(g_inst, url, fresh, loader);
-        for (int i = 0; i < 25 && !kg_webview_alive() && !kg_webview_failed(); i++) Sleep(100);
-    }
-
-    if (kg_webview_failed()) {
-        wchar_t msg[1024];
-        _snwprintf(msg, 1024,
-                   L"界面组件启动失败（0x%08lX）。\n\n"
-                   L"服务本身已经运行，可以稍后重试。\n"
-                   L"若反复失败，请删除下面的目录后重启程序：\n%ls\n",
-                   (unsigned long)kg_webview_last_error(), profile);
-        MessageBoxW(NULL, msg, APP_TITLE, MB_ICONERROR | MB_OK);
-        return;
-    }
-
-    if (ui) {
-        HICON big = load_app_icon(32);
-        HICON small = load_app_icon(16);
-        if (big) SendMessageW(ui, WM_SETICON, ICON_BIG, (LPARAM)big);
-        if (small) SendMessageW(ui, WM_SETICON, ICON_SMALL, (LPARAM)small);
-    }
+    if (!kg_webview_open(g_inst, url, profile, loader))
+        MessageBoxW(NULL,L"无法创建界面窗口，请从开始菜单重新打开 kitewifi。",APP_TITLE,MB_ICONERROR);
 }
 
 static void close_ui(void)
@@ -585,6 +663,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
 
     case WM_TIMER:
         if (wParam == TIMER_ID) {
+            check_install_result(hwnd);
             if (!g_trayAdded) add_tray(hwnd);
 
             wchar_t quitFile[MAX_PATH * 2];
@@ -600,6 +679,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
         return 0;
 
     case WM_DESTROY:
+        RemovePropW(hwnd, g_portProperty);
         PostQuitMessage(0);
         return 0;
     }
@@ -631,6 +711,9 @@ static int warn_version_mismatch(void)
     wchar_t mine[64] = {0};
     MultiByteToWideChar(CP_UTF8, 0, running[0] ? running : "unknown", -1, wrunning, 64);
     MultiByteToWideChar(CP_UTF8, 0, APP_VERSION, -1, mine, 64);
+    ULONGLONG liveVersion,myVersion;
+    if (kw_version(wrunning,&liveVersion,NULL) && kw_version(mine,&myVersion,NULL)
+        && liveVersion>=myVersion) return 0;
 
     wchar_t msg[1024];
     _snwprintf(msg, 1024,
@@ -656,6 +739,8 @@ static BOOL already_running(BOOL tray_only, BOOL takeover)
 {
     wchar_t mname[64];
     mutex_name(mname, 64);
+    unsigned short requested = g_port;
+    _snwprintf(g_portProperty, 64, L"KwifiConsolePort-%u", (unsigned)requested);
 
     int attempts = takeover ? 50 : 1;
     BOOL promptedMismatch = FALSE;
@@ -665,11 +750,21 @@ static BOOL already_running(BOOL tray_only, BOOL takeover)
 
         if (mutex && err != ERROR_ALREADY_EXISTS) {
             g_instanceMutex = mutex;
+            g_port = requested;
             return FALSE;
         }
         if (mutex) CloseHandle(mutex);
 
-        if (!tray_only && !promptedMismatch) {
+        if (!tray_only && !takeover && !promptedMismatch) {
+            /* The first instance may have had to select a different port. */
+            HWND owner = NULL;
+            while ((owner = FindWindowExW(NULL, owner, L"KwifiTrayWnd", NULL)) != NULL) {
+                UINT_PTR bound = (UINT_PTR)GetPropW(owner, g_portProperty);
+                if (bound && bound <= 65535) {
+                    g_port = (unsigned short)bound;
+                    break;
+                }
+            }
             promptedMismatch = TRUE;
             int mm = warn_version_mismatch();
             if (mm == 1) {
@@ -896,14 +991,33 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
     (void)prev;
     (void)show;
     g_inst = inst;
+    SetCurrentProcessExplicitAppUserModelID(KW_APP_ID);
 
     wchar_t exe_path[MAX_PATH];
     GetModuleFileNameW(NULL, exe_path, MAX_PATH);
     lstrcpynW(g_exe, exe_path, MAX_PATH);
+    const wchar_t *base=wcsrchr(g_exe,L'\\');
+    BOOL uninstall=base && !_wcsicmp(base+1,L"uninstall.exe") &&
+        (!*cmdline || !_wcsicmp(cmdline,L"--uninstall") || !_wcsicmp(cmdline,L"--uninstall /S"));
+    if (uninstall || !_wcsicmp(cmdline,L"--install-local")) {
+        if (!autostart_is_elevated()) {
+            LPCWSTR args=uninstall && !*cmdline ? L"--uninstall" : cmdline;
+            return (INT_PTR)ShellExecuteW(NULL,L"runas",g_exe,args,NULL,SW_SHOWNORMAL)>32?0:1;
+        }
+        extern int kw_self_setup(HINSTANCE,BOOL);
+        return kw_self_setup(inst,uninstall);
+    }
 
     BOOL tray_only = wcsstr(cmdline, L"--tray") != NULL;
     BOOL takeover = wcsstr(cmdline, L"--takeover") != NULL;
     BOOL explicit_runas = wcsstr(cmdline, L"--runas") != NULL;
+    BOOL installing = takeover && wcsstr(cmdline,L"--handoff ")!=NULL;
+    DWORD integrity=process_integrity();
+    if (integrity<SECURITY_MANDATORY_MEDIUM_RID) {
+        if (!installing && !tray_only)
+            MessageBoxW(NULL,L"当前运行环境受限，无法打开管理界面。请从开始菜单或文件资源管理器启动 kitewifi。",APP_TITLE,MB_ICONERROR);
+        return ERROR_ACCESS_DENIED;
+    }
 
     {
         wchar_t *penv = _wgetenv(L"KWIFI_PORT");
@@ -922,6 +1036,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
         mkdirs(data_dir);
 
         if (!dir_writable(data_dir)) {
+            if(installing)return ERROR_ACCESS_DENIED;
             wchar_t beside[MAX_PATH * 2];
             _snwprintf(beside, MAX_PATH * 2, L"%s\\data", g_root);
             mkdirs(beside);
@@ -937,6 +1052,11 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
         lstrcpynW(g_data, data_dir, MAX_PATH);
     }
 
+    if(!dir_writable(g_data)){
+        if (!wcsstr(cmdline,L"--handoff ") && !tray_only)
+            MessageBoxW(NULL,L"当前进程无法写入本地数据。请从开始菜单或文件资源管理器重新打开 kitewifi。",APP_TITLE,MB_ICONERROR);
+        return ERROR_ACCESS_DENIED;
+    }
     autostart_init(g_exe, g_root);
 
     /* one-shot CLI operations */
@@ -955,7 +1075,23 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
     if (wcsstr(cmdline, L"--probe")) {
         return start_service() ? 0 : 1;
     }
+    if (!*cmdline && !_wgetenv(L"KWIFI_PORT") && !_wgetenv(L"KWIFI_DATA")) {
+        install_info info=kw_install_info();
+        if (info.kind==KW_NEWER && _wcsicmp(info.path,g_exe) &&
+            (INT_PTR)ShellExecuteW(NULL,L"open",info.path,L"--installed",NULL,SW_SHOWNORMAL)>32)
+            return 0;
+    }
 
+    if (installing) {
+        wchar_t parent[24]={0},name[64],profile[MAX_PATH*2],loader[MAX_PATH*2];
+        parse_flag_value(cmdline,L"--handoff",parent,24);
+        handoff_name(name,wcstoul(parent,NULL,10));
+        HANDLE ready=OpenEventW(EVENT_MODIFY_STATE,FALSE,name);
+        if(!ready)return ERROR_INVALID_HANDLE;
+        BOOL ok=prepare_profile(profile)&&ensure_wv2_loader(loader,MAX_PATH*2)&&SetEvent(ready);
+        CloseHandle(ready);
+        if(!ok)return ERROR_ACCESS_DENIED;
+    }
     /* single instance check BEFORE any elevation prompt */
     if (already_running(tray_only, takeover)) return 0;
 
@@ -975,8 +1111,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
         logf_("elevation declined (%p)", (void *)(INT_PTR)hr);
     }
 
-    logf_("boot: %ls data=%ls elevated=%d tray=%d",
-          g_root, g_data, autostart_is_elevated(), tray_only ? 1 : 0);
+    logf_("boot: %ls data=%ls elevated=%d tray=%d integrity=%lu handoff=%d",
+          g_root, g_data, autostart_is_elevated(), tray_only ? 1 : 0,integrity,installing);
 
     g_wmTaskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
     g_icon = load_app_icon(16);
@@ -1003,7 +1139,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
 
     BOOL backendReady = start_service();
     if (!backendReady) {
-        balloon(g_hwnd, APP_TITLE, L"本地服务启动失败，请查看 data\\server.log");
+        balloon(g_hwnd, APP_TITLE, L"本机管理服务未能启动，请退出后重试。");
     } else if (!tray_only) {
         open_ui();
     } else {

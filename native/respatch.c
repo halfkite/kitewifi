@@ -102,19 +102,11 @@ static void b_string(buf *b, const wchar_t *key, const wchar_t *value)
 {
     size_t start = b->len;
     b_word(b, 0);
-    b_word(b, (WORD)((wcslen(value) + 1) * sizeof(wchar_t)));
+    b_word(b, (WORD)(wcslen(value) + 1));
     b_word(b, 1);
     b_wstr(b, key);
     b_wstr(b, value);
     patch_len(b, start);
-}
-
-static DWORD parse_version(const char *text)
-{
-    int a = 0, b = 0, c = 0, d = 0;
-    sscanf(text, "%d.%d.%d.%d", &a, &b, &c, &d);
-    return ((DWORD)(a & 0xff) << 24) | ((DWORD)(b & 0xff) << 16) |
-           ((DWORD)(c & 0xff) << 8) | (DWORD)(d & 0xff);
 }
 
 static buf build_version(const char *version, const wchar_t *desc, int installer)
@@ -151,13 +143,14 @@ static buf build_version(const char *version, const wchar_t *desc, int installer
     b_block(&fileInfo, L"040904b0", &stringsEn);
 
     /* VS_FIXEDFILEINFO */
-    DWORD v = parse_version(version);
+    unsigned a=0,b=0,c=0,d=0;
+    sscanf(version,"%u.%u.%u.%u",&a,&b,&c,&d);
     b_dword(&fixed, 0xFEEF04BD);       /* dwSignature */
     b_dword(&fixed, 0x00010000);       /* dwStrucVersion */
-    b_dword(&fixed, v);                /* dwFileVersionMS */
-    b_dword(&fixed, 0);                /* dwFileVersionLS */
-    b_dword(&fixed, v);                /* dwProductVersionMS */
-    b_dword(&fixed, 0);                /* dwProductVersionLS */
+    b_dword(&fixed, MAKELONG(b,a));
+    b_dword(&fixed, MAKELONG(d,c));
+    b_dword(&fixed, MAKELONG(b,a));
+    b_dword(&fixed, MAKELONG(d,c));
     b_dword(&fixed, 0x3f);             /* dwFileFlagsMask */
     b_dword(&fixed, 0);                /* dwFileFlags */
     b_dword(&fixed, 0x00040004);       /* dwFileOS: VOS_NT_WINDOWS32 */

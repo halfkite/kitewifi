@@ -1321,6 +1321,10 @@ static void build_status(sb *b)
 
 static const unsigned char *res_lookup(const char *path, DWORD *len, const char **type)
 {
+    if (!strcmp(path, "/brand.svg")) {
+        *len = res_brand_svg_len; *type = "image/svg+xml";
+        return res_brand_svg;
+    }
     if (!strcmp(path, "/") || !strcmp(path, "/index.html")) {
         *len = res_index_html_len; *type = "text/html; charset=utf-8";
         return res_index_html;
@@ -2024,13 +2028,24 @@ static void handle_request(SOCKET s)
         http_json(s, 200, out);
         return;
     }
-    if (!strcmp(path,"/api/apps") || !strcmp(path,"/api/app-icon") || !strcmp(path,"/api/updates")) {
+    if (!strcmp(path,"/api/apps") || !strcmp(path,"/api/app-icon") || !strcmp(path,"/api/updates") || !strcmp(path,"/api/share") || !strcmp(path,"/api/installation")) {
         if (!isPost || !local_tool_request(buf,hdrEnd) || contentLen<=0 ||
             contentLen>=(int)sizeof(body) || have!=contentLen || body[0]!='{') {
             http_json(s,400,"{\"error\":\"请通过本机 kitewifi 界面操作\"}");
             return;
         }
-        if (!strcmp(path,"/api/updates")) {
+        if (!strcmp(path,"/api/installation")) {
+            extern void kwifi_install_action(const char*,char*,size_t);
+            char action[24],reply[512];
+            j_get_str(body,"action",action,sizeof action);
+            kwifi_install_action(action,reply,sizeof reply);
+            http_json(s,200,reply);
+        } else if (!strcmp(path,"/api/share")) {
+            extern char* kw_share(const wchar_t*,const char*);
+            char *reply=kw_share(g_dataDir,body);
+            http_json(s,200,reply);
+            free(reply);
+        } else if (!strcmp(path,"/api/updates")) {
             extern char* kwifi_updates(const wchar_t*,const char*);
             char *reply=kwifi_updates(g_dataDir,body);
             http_json(s,200,reply);
@@ -2159,6 +2174,10 @@ static DWORD WINAPI accept_thread(LPVOID param)
         if (c == INVALID_SOCKET) {
             if (S.quit) break;
             Sleep(50);
+            continue;
+        }
+        if (!SetHandleInformation((HANDLE)c, HANDLE_FLAG_INHERIT, 0)) {
+            closesocket(c);
             continue;
         }
         DWORD tid = 0;
@@ -2314,7 +2333,7 @@ int srv_write_wv2_loader(const wchar_t *path)
     return ok && w == res_wv2_loader_len;
 }
 
-void srv_start(HINSTANCE inst, const wchar_t *exeDir, const wchar_t *dataDir, int port)
+int srv_start(HINSTANCE inst, const wchar_t *exeDir, const wchar_t *dataDir, int port)
 {
     (void)inst;
     lstrcpynW(g_rootDir, exeDir, MAX_PATH);
@@ -2351,21 +2370,22 @@ void srv_start(HINSTANCE inst, const wchar_t *exeDir, const wchar_t *dataDir, in
         helper_write_conf("{}");
         helper_start();
     }
-    log_add(0, "kitewifi 控制台已启动: http://127.0.0.1:%d", g_port);
-
     WSADATA wsa;
     if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) {
         log_add(2, "网络初始化失败");
-        return;
+        return 0;
     }
 
-    SOCKET srv = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-    if (srv == INVALID_SOCKET) return;
-
-    /* SO_REUSEADDR (not EXCLUSIVEADDRUSE): a restart right after a kill must not
-       fail on the socket lingering in TIME_WAIT */
+    /* PowerShell and the sharing helper inherit their pipes. Never hand them
+       ownership of the console, even briefly during a concurrent launch. */
+    SOCKET srv = WSASocketW(AF_INET, SOCK_STREAM, IPPROTO_TCP, NULL, 0,
+                            WSA_FLAG_OVERLAPPED | WSA_FLAG_NO_HANDLE_INHERIT);
+    if (srv == INVALID_SOCKET) return 0;
     BOOL yes = TRUE;
-    setsockopt(srv, SOL_SOCKET, SO_REUSEADDR, (const char *)&yes, sizeof(yes));
+    if (setsockopt(srv, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, (const char *)&yes, sizeof(yes)) == SOCKET_ERROR) {
+        closesocket(srv);
+        return 0;
+    }
 
     struct sockaddr_in addr;
     ZeroMemory(&addr, sizeof(addr));
@@ -2374,16 +2394,32 @@ void srv_start(HINSTANCE inst, const wchar_t *exeDir, const wchar_t *dataDir, in
     addr.sin_addr.s_addr = inet_addr("127.0.0.1");
 
     if (bind(srv, (struct sockaddr *)&addr, sizeof(addr)) == SOCKET_ERROR) {
-        log_add(2, "端口 %d 已被占用", g_port);
-        closesocket(srv);
-        return;
+        int error = WSAGetLastError();
+        addr.sin_port = 0;
+        if ((error != WSAEADDRINUSE && error != WSAEACCES) ||
+            bind(srv, (struct sockaddr *)&addr, sizeof(addr)) == SOCKET_ERROR) {
+            closesocket(srv);
+            return 0;
+        }
     }
-    listen(srv, 16);
+    int addrLen = sizeof(addr);
+    if (listen(srv, SOMAXCONN) == SOCKET_ERROR ||
+        getsockname(srv, (struct sockaddr *)&addr, &addrLen) == SOCKET_ERROR) {
+        closesocket(srv);
+        return 0;
+    }
+    g_port = ntohs(addr.sin_port);
     g_listenSock = srv;
 
     DWORD tid = 0;
     HANDLE t1 = CreateThread(NULL, 0, accept_thread, (LPVOID)(ULONG_PTR)srv, 0, &tid);
-    if (t1) CloseHandle(t1);
+    if (!t1) {
+        closesocket(srv);
+        g_listenSock = INVALID_SOCKET;
+        return 0;
+    }
+    CloseHandle(t1);
+    log_add(0, "kitewifi 控制台已启动: http://127.0.0.1:%d", g_port);
     HANDLE t2 = CreateThread(NULL, 0, ps_worker, NULL, 0, &tid);
     if (t2) CloseHandle(t2);
     HANDLE t3 = CreateThread(NULL, 0, poll_thread, NULL, 0, &tid);
@@ -2397,11 +2433,14 @@ void srv_start(HINSTANCE inst, const wchar_t *exeDir, const wchar_t *dataDir, in
         HANDLE t = CreateThread(NULL, 0, auto_hotspot_thread, NULL, 0, &tid);
         if (t) CloseHandle(t);
     }
+    return g_port;
 }
 
 void srv_stop(void)
 {
     S.quit = 1;
+    extern void kw_share_stop(void);
+    kw_share_stop();
     if (g_listenSock != INVALID_SOCKET) {
         closesocket(g_listenSock);
         g_listenSock = INVALID_SOCKET;

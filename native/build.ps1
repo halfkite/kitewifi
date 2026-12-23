@@ -68,6 +68,19 @@ try {
   if ($LASTEXITCODE -ne 0) { throw 'embedded.h generation failed' }
 
   Write-Host '==> kitewifi.exe'
+  go -C ../android/netstack build -trimpath -ldflags "-s -w" -o ../../native/kwshare.exe ./share/cmd
+  if ($LASTEXITCODE -ne 0) { throw "kwshare build failed" }
+  zig cc -target x86_64-windows-gnu -O2 -Wall pack-share.c -lcabinet -lbcrypt -o pack-share.exe
+  if ($LASTEXITCODE -ne 0) { throw 'share packer build failed' }
+  & (Join-Path $PSScriptRoot 'pack-share.exe')
+  if ($LASTEXITCODE -ne 0) { throw "share compression failed (exit $LASTEXITCODE)" }
+  # Zig does not track .incbin inputs. Key the assembly on the exact packed bytes.
+  $sharePath = Join-Path $PSScriptRoot 'kwshare.lzms'
+  $shareHash = (Get-FileHash -LiteralPath $sharePath -Algorithm SHA256).Hash
+  zig cc -target x86_64-windows-gnu "-DKWSHARE_HASH=h$shareHash" -c share.S -o share_data.o
+  if ($LASTEXITCODE -ne 0) { throw "share resource failed" }
+  zig c++ -target x86_64-windows-gnu -std=c++17 -O2 -Wall -c share.cpp -o share.o
+  if ($LASTEXITCODE -ne 0) { throw "share compile failed" }
   zig cc -target x86_64-windows-gnu -O2 -Wall -municode -c kwifi.c -o kwifi.o
   if ($LASTEXITCODE -ne 0) { throw "kwifi.c compile failed (exit $LASTEXITCODE)" }
 
@@ -89,17 +102,18 @@ try {
   zig c++ -target x86_64-windows-gnu -O2 -Wno-nullability-completeness -I wv2shim -c kgwebview.cpp -o kgwebview.o
   if ($LASTEXITCODE -ne 0) { throw "kgwebview.cpp compile failed (exit $LASTEXITCODE)" }
 
-  zig c++ -target x86_64-windows-gnu -O2 -municode -o $stagePath kwifi.o autostart.o devid.o server.o kgwebview.o campus.o updates.o -lcrypt32 `
-    -lws2_32 -lshell32 -luser32 -lgdi32 -lole32 -loleaut32 -ladvapi32 -lwinhttp -liphlpapi -lwlanapi -lbcrypt
+  zig cc -target x86_64-windows-gnu -O2 -Wall -DKW_SELF_SETUP -c setup.c -o self_setup.o
+  if ($LASTEXITCODE -ne 0) { throw 'self installer build failed' }
+  zig c++ -target x86_64-windows-gnu -O2 -municode -o $stagePath kwifi.o autostart.o devid.o server.o kgwebview.o campus.o updates.o share_data.o share.o self_setup.o -lversion -luuid -lcomctl32 -lcrypt32 `
+    -lws2_32 -lshell32 -luser32 -lgdi32 -lole32 -loleaut32 -ladvapi32 -lwinhttp -liphlpapi -lwlanapi -lbcrypt -lcabinet
   if ($LASTEXITCODE -ne 0) { throw "kitewifi link failed (exit $LASTEXITCODE)" }
 
   Write-Host '==> resources'
   # always rebuild: a stale respatch.exe silently keeps the old version strings
   zig cc -target x86_64-windows-gnu -O2 -municode -o respatch.exe respatch.c
   if ($LASTEXITCODE -ne 0) { throw "respatch build failed (exit $LASTEXITCODE)" }
-  if (-not (Test-Path (Join-Path $PSScriptRoot 'app.ico'))) {
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'gen-icon.ps1')
-  }
+  & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'gen-icon.ps1')
+  if ($LASTEXITCODE -ne 0) { throw 'SVG icon generation failed' }
   & (Join-Path $PSScriptRoot 'respatch.exe') $stagePath (Join-Path $PSScriptRoot 'app.manifest') (Join-Path $PSScriptRoot 'app.ico') $Version 'kitewifi hotspot console'
   if ($LASTEXITCODE -ne 0) { throw "resource patch failed (exit $LASTEXITCODE)" }
 
@@ -114,7 +128,7 @@ try {
 
   Write-Host '==> kitewifi-setup.exe'
   zig cc -target x86_64-windows-gnu -O2 -Wall -municode -o $setupStagePath setup.c `
-    -luser32 -lgdi32 -lshell32 -lole32 -luuid -ladvapi32 -lcomctl32
+    -luser32 -lgdi32 -lshell32 -lole32 -luuid -ladvapi32 -lcomctl32 -lversion
   if ($LASTEXITCODE -ne 0) { throw "setup.c build failed (exit $LASTEXITCODE)" }
   & (Join-Path $PSScriptRoot 'respatch.exe') $setupStagePath (Join-Path $PSScriptRoot 'setup.manifest') (Join-Path $PSScriptRoot 'app.ico') $Version 'kitewifi installer' $stagePath
   if ($LASTEXITCODE -ne 0) { throw "setup resource patch failed (exit $LASTEXITCODE)" }
@@ -126,6 +140,18 @@ try {
     $sbytes[$speOff + 1] = 0
     [System.IO.File]::WriteAllBytes($setupStagePath, $sbytes)
   }
+
+  # Verify the payload itself in both final images before archiving or copying.
+  foreach ($file in @($stagePath,$setupStagePath)) {
+    $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($file)
+    $numeric = "$($info.FileMajorPart).$($info.FileMinorPart).$($info.FileBuildPart).$($info.FilePrivatePart)"
+    if ($numeric -ne $Version -or $info.FileVersion -ne $Version) { throw "Version mismatch in $file ($numeric)" }
+  }
+  $latin = [Text.Encoding]::GetEncoding(28591)
+  $payload = $latin.GetString([IO.File]::ReadAllBytes($sharePath))
+  if (!$latin.GetString($bytes).Contains($payload)) { throw 'Portable contains a stale sharing helper' }
+  if (!$latin.GetString($sbytes).Contains($payload)) { throw 'Installer contains a stale sharing helper' }
+  Write-Host "==> verified embedded kwshare.lzms $shareHash"
 
   # ---------------------------------------------------------------- archive
   $archived = $null

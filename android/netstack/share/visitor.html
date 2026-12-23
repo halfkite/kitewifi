@@ -1,0 +1,422 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>kitewifi · 文件管理器</title>
+<link rel="icon" type="image/svg+xml" href="brand.svg">
+<style>
+*{box-sizing:border-box}
+:root{--side:254px;--bg:#fff;--pale:#f5f7fb;--ink:#192740;--muted:#697991;--line:#e5eaf1;--accent:#275fea;--tint:#e9f0ff;--ok:#148362;--shadow:0 14px 48px #11264324;color-scheme:light}
+html.dark{--bg:#161d2b;--pale:#101622;--ink:#e2eaf8;--muted:#99a8c2;--line:#2b364b;--accent:#8db0ff;--tint:#25395e;--ok:#52d9af;--shadow:0 14px 48px #0006;color-scheme:dark}
+body{margin:0;font:14px/1.5 system-ui,"Microsoft Yahei",sans-serif;color:var(--ink);background:var(--bg);height:100vh;height:100dvh;display:flex;flex-direction:column}
+button,input,select,a,label{color:inherit;font:inherit;min-width:0}
+button,a,label,select{background:none;cursor:pointer;text-decoration:none;white-space:nowrap;border:0;border-radius:8px;display:inline-flex;align-items:center;gap:7px;padding:8px 10px}
+button:hover,a:hover,label:hover,select:hover,.on{background:var(--tint);color:var(--accent)}
+button:disabled{opacity:.38;pointer-events:none}
+input:not([type=checkbox]){background:transparent;outline:none;border:none;flex:1}
+input[type=checkbox]{width:16px;height:16px;margin:0;accent-color:var(--accent);cursor:pointer;flex:none}
+svg{width:18px;height:18px;flex:none;vertical-align:middle}
+[hidden]{display:none!important}
+header,nav,section,footer,.line,.tools,.tabs,.brand,#searchbox,.row,.name{display:flex;align-items:center;gap:8px}
+header{padding:0 23px;min-height:70px;border-bottom:1px solid var(--line);gap:16px}
+.brand{width:calc(var(--side) - 16px);font-size:20px;font-weight:750;letter-spacing:-.6px}
+#mode{margin-left:auto;color:var(--ok);font-size:12px;white-space:nowrap}
+#mode:before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:6px;background:currentColor}
+#searchbox,#login input{background:var(--pale);border:1px solid var(--line);border-radius:10px;color:var(--muted);padding:2px 10px;min-width:0}
+#searchbox{width:min(46vw,620px)}
+#searchbox:focus-within{border-color:var(--accent)}
+#search{height:36px;color:var(--ink)}
+#scope{font-size:12px;border-left:1px solid var(--line);border-radius:0}
+option{background:var(--bg)}
+main{flex:1;display:flex;min-height:0}
+aside{width:var(--side);flex:none;background:var(--pale);padding:15px 12px;overflow:auto}
+aside h3{color:var(--muted);font-size:12px;font-weight:500;letter-spacing:1px;padding:0 12px;margin:20px 0 8px}
+aside button{width:100%;text-align:left;flex:none}
+aside .line{gap:0;margin:2px 0;border-radius:8px}
+aside .line button:first-child{width:26px;padding:7px 4px}
+aside .line button:last-child{flex:1;padding-left:3px}
+aside .line svg{color:var(--muted)}
+aside .on svg{color:var(--accent)}
+.cut{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#drag{width:5px;cursor:col-resize;border-left:1px solid var(--line);touch-action:none}
+#drag:hover{background:var(--tint)}
+#content{min-width:0;flex:1;display:flex;flex-direction:column;padding:0 24px}
+nav{min-height:60px;border-bottom:1px solid var(--line);gap:1px}
+nav button,.tabs button{padding:7px}
+#crumbs{display:flex;align-items:center;overflow:auto;scrollbar-width:none;margin-left:8px;flex:1;color:var(--muted)}
+#crumbs button{max-width:270px;flex:none}
+#crumbs button:last-child{font-weight:650;color:var(--ink)}
+section{justify-content:space-between;margin:18px 0;flex-wrap:wrap}
+.tools,.tabs{gap:4px;flex-wrap:wrap}
+.tabs{border-radius:9px;background:var(--pale);padding:3px}
+.tabs .on{background:var(--bg);box-shadow:0 1px 4px #16335817}
+.primary,#send{background:#285fea;color:white;padding:9px 15px}
+.primary:hover,#send:hover{background:#184bd5}
+#list{flex:1;overflow:auto;min-height:0}
+.row{display:grid;grid-template-columns:24px minmax(100px,1fr) 100px 100px 145px 88px;gap:10px;padding:10px 12px;border-bottom:1px solid var(--line);min-height:59px;cursor:default}
+.row:hover,.row.selected{background:var(--tint)}
+#head{min-height:40px;border:none;border-radius:8px;background:var(--pale);padding:0 12px}
+#head button{font-size:12px;padding:8px 0;color:var(--muted)}
+#head button:hover{background:none;color:var(--accent)}
+.name{padding:0;text-align:left;min-width:0;gap:12px}
+.name>div:last-child{min-width:0}
+.name .cut{font-weight:500}
+.name:hover{background:none}
+.art{flex:none;width:34px;height:36px;display:grid;place-items:center;position:relative}
+.art svg{width:100%;height:100%}
+.art img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:6px;background:var(--pale)}
+small,footer,#msg,.meta{color:var(--muted);font-size:12px}
+.meta{font-variant-numeric:tabular-nums}
+.ops{display:flex;justify-content:flex-end}
+.ops>*{padding:7px;color:var(--muted)}
+.grid #rows{display:grid;grid-template-columns:repeat(auto-fill,minmax(145px,1fr));gap:12px;padding:12px 0}
+.grid .row{display:flex;flex-direction:column;align-items:stretch;position:relative;gap:6px;text-align:center;border:1px solid var(--line);border-radius:13px;padding:12px}
+.grid .row .name{flex-direction:column;display:flex;min-width:0;align-items:center;margin-top:16px}
+.grid .name>div{width:100%;text-align:center}
+.grid .art{height:82px}
+.grid .art svg{width:76px}
+.grid .ops{position:absolute;right:4px;top:3px}
+.grid .row input{position:absolute;left:10px;top:10px;z-index:1}
+.grid .row .meta,.compact .row .meta:nth-child(n+4),.grid #head,.compact #head{display:none}
+.compact .row{grid-template-columns:24px minmax(0,1fr) 100px 88px;min-height:39px;padding:3px 10px}
+.compact .art{width:24px;height:26px}
+footer{border-top:1px solid var(--line);padding:12px 0;justify-content:space-between;flex-wrap:wrap}
+#msg{padding:8px 0;color:var(--accent)}
+#empty{text-align:center;padding:55px 0;color:var(--muted)}
+dialog,#menu{background:var(--bg);color:var(--ink);border:1px solid var(--line);box-shadow:var(--shadow);border-radius:15px;padding:18px}
+dialog{width:min(92vw,820px)}
+dialog::backdrop,#shade{background:#0e1a3470}
+dialog :is(video,img,audio){display:block;max-height:70vh;max-width:100%;margin:12px auto}
+#menu{position:fixed;z-index:10;width:185px;padding:6px}
+#menu>*{display:flex;width:100%}
+#tasks{width:min(92vw,470px);max-height:75vh;overflow:auto}
+.task{padding:13px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}
+progress{width:100%;accent-color:var(--accent)}
+#login{width:min(90vw,380px);margin:12vh auto}
+#login input{padding:12px;width:100%;margin-bottom:12px}
+#mobile,#shade{display:none}
+@media(max-width:1120px){.row{grid-template-columns:20px minmax(0,1fr) 85px 135px 75px}.row>:nth-child(4){display:none}#content{padding:0 14px}}
+@media(max-width:900px){
+#mobile{display:flex}#drag{display:none}
+aside{display:none;position:fixed;inset:0 auto 0 0;width:min(85vw,300px);z-index:5}
+.drawer aside,.drawer #shade{display:block}#shade{position:fixed;inset:0;z-index:4}
+.brand{width:auto}header{padding:10px 12px;gap:6px;flex-wrap:wrap}
+#searchbox{width:100%;order:3}
+section{margin:10px 0}.tools{font-size:13px}nav{min-height:48px}
+}
+@media(max-width:660px){.row,.compact .row{grid-template-columns:18px minmax(0,1fr) 64px;gap:6px;padding:9px 3px}
+.row>.meta,#head>:nth-child(3),#head>:nth-child(5){display:none}.name{gap:6px}.name .cut{font-size:13px}.ops>*{padding:6px}
+#content{padding:0 10px}.tools>*,.primary,#send{padding:7px 6px}
+.grid #rows{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.grid .row{padding:8px}.grid .name{width:100%}.grid .art{height:68px}
+#crumbs{margin-left:2px}#scope{max-width:115px;padding:6px}
+#mode{font-size:11px}.tabs button{padding:5px}
+}
+</style>
+<header>
+<button id="mobile" title="目录" data-i="menu"></button><div class="brand"><img src="brand.svg" width="34" height="34" alt="">kitewifi</div>
+<div id="searchbox" hidden><span data-i="search"></span><input type="search" id="search" placeholder="搜索文件或文件夹" autocomplete="off"><select id="scope"><option>当前目录</option><option>含子目录</option><option>全部共享</option></select></div>
+<span id="mode">局域网分享</span>
+<button id="taskBtn" data-i="tasks" title="传输任务"></button><button id="theme" data-i="moon" title="切换明暗主题"></button>
+</header>
+<form id="login" hidden><h2>访问共享文件</h2><input id="password" placeholder="输入临时访问密码" type="password" required><button class="primary">进入分享</button><p id="error"></p></form>
+<main hidden id="app"><div id="shade"></div><aside>
+<button id="home" data-i="drive">全部文件</button>
+<h3>快速访问</h3>
+<button id="stars" data-i="star">收藏夹</button><button id="recent" data-i="time">最近访问</button>
+<h3>目录</h3><div id="tree"></div></aside>
+<div id="drag"></div>
+<div id="content">
+<nav><button id="prev" data-i="left" title="后退"></button><button id="next" data-i="right" title="前进"></button><button id="back" data-i="up" title="上一级"></button>
+<div id="crumbs"></div><button id="fav" data-i="star" title="收藏当前目录"></button><button id="refresh" data-i="refresh" title="刷新"></button></nav>
+<section><div class="tools">
+<label id="send" hidden><span data-i="upload"></span>上传<input type="file" id="pick" multiple hidden></label>
+<button id="batch" data-i="down" class="primary" disabled>下载</button><button id="all">全选</button>
+<select id="filter" aria-label="文件类型"><option>所有类型</option><option>图片</option><option>视频</option><option>音乐</option><option>文档</option><option>压缩包</option><option>文件夹</option><option>其他</option></select></div>
+<div class="tools"><select id="sort" aria-label="排序"><option>名称</option><option>大小</option><option>类型</option><option>修改时间</option></select><button id="order" title="切换升降序"></button>
+<div class="tabs"><button data-view="details" data-i="details" title="详细信息"></button><button data-view="compact" data-i="list" title="列表"></button><button data-view="grid" data-i="grid" title="大图标"></button></div></div></section>
+<div class="line"><span id="msg" hidden></span><button id="cancel" hidden>取消搜索</button></div>
+<div id="head" class="row"><input type="checkbox" id="check" aria-label="全选文件"><button>名称</button><button>大小</button><button>类型</button><button>修改时间</button><small>操作</small></div>
+<div id="list"><div id="rows"></div><div id="empty" hidden>当前目录为空</div></div>
+<footer><span id="count"></span><span id="context">仅限本次分享</span></footer>
+</div></main>
+<div id="menu" hidden></div>
+<dialog id="preview"><div class="line"><button id="close" data-i="close">关闭</button><b class="cut" id="caption"></b></div><div id="media"></div></dialog>
+<dialog id="tasks"><div class="line"><button id="hideTasks" data-i="close"></button><b>传输任务</b></div><p id="taskHint">暂无传输任务</p><div id="jobs"></div></dialog>
+<script>
+const $=id=>document.getElementById(id);
+const paths={
+menu:'M3 6h18M3 12h18M3 18h18',search:'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6',
+moon:'M21 14A9 9 0 0 1 10 3a9 9 0 1 0 11 11z',tasks:'M6 3v17m-4-4 4 4 4-4M18 21V4m-4 4 4-4 4 4',
+drive:'M3 4h18v13H3zM8 21h8M12 17v4',star:'m12 2 3 6 7 1-5 5 1 7-6-3-6 3 1-7-5-5 7-1z',
+time:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 7v5l4 2',folder:'M2 6h8l2 2h10v12H2zM2 10h20',
+left:'m15 5-7 7 7 7',right:'m9 5 7 7-7 7',up:'M12 21V3m-7 7 7-7 7 7',refresh:'M21 11A9 9 0 1 0 19 18M21 4v7h-7',
+down:'M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5',upload:'M12 16V3m-5 5 5-5 5 5M4 16v5h16v-5',
+grid:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',details:'M3 4h18v16H3zM3 10h18M3 15h18M14 4v16',
+list:'M3 5h2m4 0h12M3 12h2m4 0h12M3 19h2m4 0h12',close:'M5 5l14 14M19 5 5 19',more:'M4 12h1m6 0h1m6 0h1',
+eye:'M2 12Q12-3 22 12 12 27 2 12M15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0'
+};
+function el(tag,cls='',txt=''){const n=document.createElement(tag);n.className=cls;n.textContent=txt;return n}
+function icon(k){const t=document.createElement('template');t.innerHTML='<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="'+(k==='more'?3:1.8)+'" stroke-linecap="round" stroke-linejoin="round"><path d="'+paths[k]+'"/></svg>';return t.content.firstChild}
+document.querySelectorAll('[data-i]').forEach(n=>n.prepend(icon(n.dataset.i)));
+function btn(text,fn,i){const b=el('button','',text);if(i)b.prepend(icon(i));b.onclick=fn;return b}
+const root={ID:'',Name:'此电脑',Dir:true},types=['文件','图片','视频','音乐','文档','压缩包','文件夹','其他'];
+const ext=f=>f.Name.split('.').pop().toLowerCase();
+function type(f){
+ if(f.Dir)return 6;
+ const x=ext(f);
+ return /^(jpg|jpeg|png|gif|webp)$/.test(x)?1:/^(mp4|webm|avi|mkv|mov)$/.test(x)?2:/^(mp3|wav|ogg|flac|m4a)$/.test(x)?3:/^(pdf|docx?|xlsx?|pptx?|csv|txt|md)$/.test(x)?4:/^(zip|rar|7z|tar|gz|xz)$/.test(x)?5:7;
+}
+function media(f){return type(f)===1?'img':/^(mp4|webm)$/.test(ext(f))?'video':/^(mp3|wav|ogg)$/.test(ext(f))?'audio':''}
+function art(f){
+ const box=el('span','art'),k=type(f),c=['','#219979','#8661df','#e05b8d','#3886ec','#db834a','#efb446','#8393ab'][k];
+ const shapes=f.Capacity?'<rect x="2" y="8" width="36" height="25" rx="5" fill="#7288ad"/><rect x="5" y="22" width="30" height="8" rx="2" fill="#bde2ff"/><circle cx="29" cy="26" r="2" fill="#3272de"/>':f.Dir?'<path fill="#e7a12a" d="M2 10Q2 6 6 6H16L20 10H34Q38 10 38 14V30H2Z"/><rect x="5" y="12" width="30" height="17" fill="#fff0c9"/><rect x="2" y="15" width="36" height="19" rx="4" fill="#ffcb58"/>':'<path fill="'+c+'" d="M7 5Q7 2 10 2H24L34 12V35Q34 38 31 38H10Q7 38 7 35Z"/><path fill="#fff8" d="M24 2V12H34Z"/><text x="20" y="28" text-anchor="middle" font-size="9" font-weight="700" fill="white">'+(ext(f).replace(/[^a-z0-9]/g,'').slice(0,4).toUpperCase()||'FILE')+'</text>';
+ box.innerHTML='<svg viewBox="0 0 40 40">'+shapes+'</svg>';
+ if(k===1&&view==='grid'){const img=el('img');img.loading='lazy';img.alt='';img.onerror=()=>img.remove();img.src=fileURL(f)+'&preview=1';box.append(img)}
+ return box
+}
+function size(n){if(n<0)return '未知';let i=0;while(n>=1024&&i<4){n/=1024;i++}return n.toFixed(i?1:0)+' '+['B','KB','MB','GB','TB'][i]}
+function store(k,v){try{localStorage.setItem(k,v)}catch{}}
+function read(k){try{return localStorage.getItem(k)}catch{return null}}
+const cache=new Map(),expanded=new Set(['']),selected=new Map();
+let chain=[root],past=[],future=[],files=[],shown=[],results=null,virtual='',desc=false,view=read('view')||'details',ticket=0,controller,delay;
+function saved(k){try{return JSON.parse(sessionStorage.getItem(location.pathname+k))||[]}catch{return []}}
+let stars=saved('stars'),recent=saved('recent');
+function remember(){try{sessionStorage.setItem(location.pathname+'stars',JSON.stringify(stars));sessionStorage.setItem(location.pathname+'recent',JSON.stringify(recent))}catch{}}
+const last=a=>a[a.length-1],fileURL=f=>'file?id='+f.ID;
+const msg=t=>{$('msg').hidden=!t;$('msg').textContent=t};
+function theme(dark){document.documentElement.classList.toggle('dark',dark);store('theme',dark?'dark':'light')}
+theme(read('theme')?read('theme')==='dark':matchMedia('(prefers-color-scheme:dark)').matches);
+$('theme').onclick=()=>theme(!document.documentElement.classList.contains('dark'));
+$('mobile').onclick=()=>document.body.classList.toggle('drawer');
+$('shade').onclick=()=>document.body.classList.remove('drawer');
+$('drag').onpointerdown=e=>{e.target.setPointerCapture(e.pointerId);e.target.onpointermove=x=>document.documentElement.style.setProperty('--side',Math.min(400,Math.max(170,x.clientX))+'px')};
+$('drag').onlostpointercapture=()=>{$('drag').onpointermove=null};
+async function listing(f){
+ const res=await fetch('list?id='+f.ID);
+ if(res.status===401){$('app').hidden=$('searchbox').hidden=true;$('login').hidden=false;throw Error('请输入访问密码')}
+ if(!res.ok)throw Error('目录不可用或没有访问权限');
+ const data=await res.json();cache.set(f.ID,data.files||[]);
+ $('mode').textContent=data.upload?'允许上传':'只读';$('send').hidden=!data.upload;
+ return data.files||[]
+}
+function tree(){
+ const area=$('tree');area.replaceChildren();
+ function branch(route){
+  const f=last(route),line=el('div','line'),open=expanded.has(f.ID);
+  line.style.marginLeft=(route.length-1)*14+'px';
+  line.classList.toggle('on',!virtual&&last(chain).ID===f.ID);
+  const arrow=btn('',async()=>{try{
+    if(open)expanded.delete(f.ID);else{if(!cache.has(f.ID))await listing(f);expanded.add(f.ID)}tree()
+  }catch(e){msg(e.message)}},'right');
+  arrow.title=open?'收起':'展开';if(open)arrow.style.transform='rotate(90deg)';
+  const b=btn('',()=>go(route),f.Capacity||!f.ID?'drive':'folder');b.title=f.Name;b.append(el('span','cut',f.Name));
+  line.append(arrow,b);area.append(line);
+  if(open)for(const item of (cache.get(f.ID)||[]).filter(x=>x.Dir).sort((a,b)=>collator.compare(a.Name,b.Name)))if(!route.some(p=>p.ID===item.ID))branch(route.concat(item))
+ }
+ branch([root]);
+}
+function cancel(){
+ clearTimeout(delay);controller?.abort();controller=null;$('cancel').hidden=true
+}
+function controls(){
+ $('prev').disabled=!past.length;$('next').disabled=!future.length;$('back').disabled=chain.length===1&&!virtual;
+ $('home').classList.toggle('on',chain.length===1&&!virtual);
+ for(const id of ['stars','recent'])$(id).classList.toggle('on',virtual===id);
+ $('fav').disabled=!!virtual||chain.length===1;$('fav').classList.toggle('on',stars.some(x=>last(x).ID===last(chain).ID));
+ const c=$('crumbs');c.replaceChildren();
+ chain.forEach((f,i)=>{if(i)c.append(icon('right'));const b=btn('',()=>go(chain.slice(0,i+1)));b.append(el('span','cut',f.Name));c.append(b)});
+ if(virtual)c.append(icon('right'),el('b','',$(virtual).textContent));
+ c.scrollLeft=c.scrollWidth;tree()
+}
+async function go(route,section='',push=true){
+ const id=++ticket;cancel();document.body.classList.remove('drawer');
+ if(push){past.push([chain,virtual]);future=[]}
+ chain=route=route.map(({parents,...entry})=>entry);virtual=section;selected.clear();results=null;$('search').value='';$('scope').selectedIndex=$('filter').selectedIndex=0;
+ $('scope').disabled=!!virtual;
+ $('rows').replaceChildren();$('empty').hidden=true;files=[];shown=[];selection();msg('正在读取…');
+ try{
+  if(section){files=(section==='stars'?stars:recent).map(p=>({...last(p),parents:p.slice(0,-1)}))}
+  else{
+   const data=await listing(last(route));if(id!==ticket)return;
+   files=data;
+   $('login').hidden=true;$('app').hidden=$('searchbox').hidden=false;
+   for(const f of route){
+    expanded.add(f.ID);
+    if(!cache.has(f.ID))listing(f).then(()=>{if(id===ticket)tree()}).catch(()=>expanded.delete(f.ID));
+   }
+   if(route.length>1){recent=[route,...recent.filter(x=>last(x).ID!==last(route).ID)].slice(0,20);remember()}
+  }
+  msg('');controls();draw()
+ }catch(e){if(id===ticket){controls();msg(e.message);$('error').textContent=e.message}}
+}
+$('prev').onclick=()=>{future.push([chain,virtual]);go(...past.pop(),false)};
+$('next').onclick=()=>{past.push([chain,virtual]);go(...future.pop(),false)};
+$('back').onclick=()=>go(virtual?[root]:chain.slice(0,-1));
+$('refresh').onclick=()=>go(chain,virtual,false);
+$('home').onclick=()=>go([root]);
+for(const id of ['stars','recent'])$(id).onclick=()=>go([root],id);
+function star(route){
+ const id=last(route).ID;
+ stars=stars.some(x=>last(x).ID===id)?stars.filter(x=>last(x).ID!==id):[route,...stars];
+ remember();if(virtual==='stars')go([root],'stars',false);else controls()
+}
+$('fav').onclick=()=>star(chain);
+function task(name){
+ const item=el('div','task'),p=el('progress'),s=el('small');p.max=1;
+ item.append(el('div','',name),p,s);$('jobs').prepend(item);$('taskHint').textContent='下载进度请查看浏览器下载列表。';
+ return {p,s}
+}
+function download(items){
+ if(!items.length)return;
+ const a=el('a');a.href=items.length===1?fileURL(items[0]):'zip?'+items.map(f=>'id='+f.ID).join('&');
+ a.download=items.length===1?items[0].Name:'kitewifi.zip';
+ const job=task(a.download);job.p.hidden=true;job.s.textContent='已交给浏览器 · '+items.length+' 个文件';
+ document.body.append(a);a.click();a.remove()
+}
+function openItem(f){
+ if(f.Dir)return go((f.parents||chain).concat(f));
+ if(!media(f))return download([f]);
+ const n=el(media(f));n.controls=true;n.src=fileURL(f)+'&preview=1';$('media').replaceChildren(n);$('caption').textContent=f.Name;$('preview').showModal()
+}
+$('close').onclick=()=>$('preview').close();$('preview').onclose=()=>$('media').replaceChildren();
+function menu(e,f){
+ e.preventDefault();e.stopPropagation();
+ const m=$('menu');m.replaceChildren();
+ if(f.Dir){
+ const route=(f.parents||chain).concat(f);
+ m.append(btn('打开',()=>openItem(f),'folder'),btn(stars.some(x=>last(x).ID===f.ID)?'取消收藏':'收藏文件夹',()=>star(route),'star'))
+ }else{
+ if(media(f))m.append(btn('预览',()=>openItem(f),'eye'));
+ m.append(btn('下载',()=>download([f]),'down'))
+ }
+ if(f.parents)m.append(btn('打开所在目录',()=>go(f.parents),'folder'));
+ m.hidden=false;m.style.left=Math.max(0,Math.min(innerWidth-190,e.clientX))+'px';m.style.top=Math.max(0,Math.min(innerHeight-m.offsetHeight-6,e.clientY))+'px'
+}
+document.addEventListener('click',()=>$('menu').hidden=true);
+document.addEventListener('keydown',e=>{if(e.key==='Escape'){$('menu').hidden=true;$('shade').click()}});
+function selection(){
+ const n=selected.size,total=shown.filter(f=>!f.Dir).length;
+ $('check').checked=!!total&&n===Math.min(150,total);$('check').indeterminate=n>0&&n<Math.min(150,total);
+ $('check').disabled=$('all').disabled=!total;$('all').textContent=$('check').checked?'取消全选':total>150?'选前 150 项':'全选';
+ $('batch').disabled=!n;
+ $('count').textContent=shown.length+' 个项目'+(n?' · 已选 '+n+' 个文件':'');
+ $('context').textContent=n?'选中文件可打包下载':'kitewifi · 局域网分享';
+}
+function mark(f,row,box,yes){
+ if(yes&&selected.size>=150&&!selected.has(f.ID)){box.checked=false;msg('每批最多下载 150 个文件');return}
+ if(yes)selected.set(f.ID,f);else selected.delete(f.ID);
+ row.classList.toggle('selected',yes);box.checked=yes;selection()
+}
+$('batch').onclick=()=>download([...selected.values()]);
+$('check').onchange=()=>{
+ selected.clear();
+ if($('check').checked)for(const f of shown)if(!f.Dir&&selected.size<150)selected.set(f.ID,f);
+ draw()
+};
+$('all').onclick=()=>{if(selected.size===150){selected.clear();draw()}else $('check').click()};
+function itemRow(f){
+ const row=el('article','row'),box=el('input');box.type='checkbox';box.setAttribute('aria-label','选择 '+f.Name);
+ if(f.Dir)box.hidden=true;
+ box.checked=selected.has(f.ID);row.classList.toggle('selected',box.checked);
+ box.onclick=e=>e.stopPropagation();box.onchange=()=>mark(f,row,box,box.checked);
+ const name=btn('',e=>{e.stopPropagation();openItem(f)});name.className='name';name.title=f.Name;
+ const title=el('div');title.append(el('span','cut',f.Name));
+ if(f.Capacity)title.append(el('small','cut',size(f.Free)+' 可用 / '+size(f.Capacity)));
+ else if(f.parents)title.append(el('small','cut',f.parents.map(x=>x.Name).join(' / ')));
+ else if(!f.Dir&&(view==='grid'||innerWidth<=660))title.append(el('small','',size(f.Size)));
+ name.append(art(f),title);
+ const ops=el('div','ops');
+ if(!f.Dir){
+  const a=el('a');a.href=fileURL(f);a.download=f.Name;a.title='下载';a.append(icon('down'));
+  a.onclick=e=>{e.preventDefault();e.stopPropagation();download([f])};ops.append(a)
+ }
+ const more=btn('',e=>menu(e,f),'more');more.title='更多操作';ops.append(more);
+ row.append(f.Dir?el('span'):box,name,el('span','meta',f.Dir?'—':size(f.Size)),el('span','meta',f.Capacity?'磁盘':types[type(f)]),el('span','meta',f.Modified?new Date(f.Modified).toLocaleString('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}):'—'),ops);
+ row.oncontextmenu=e=>menu(e,f);
+ row.onclick=e=>{if(!f.Dir&&e.detail===1)mark(f,row,box,!box.checked);else if(f.Dir&&innerWidth<=900)openItem(f)};
+ row.ondblclick=e=>{if(!e.target.closest('button,a,input'))openItem(f)};
+ return row
+}
+const collator=new Intl.Collator('zh-CN',{numeric:true,sensitivity:'base'});
+let rendered=0;
+function moreRows(){
+ const frag=document.createDocumentFragment(),limit=Math.min(rendered+120,shown.length);
+ while(rendered<limit)frag.append(itemRow(shown[rendered++]));
+ $('rows').append(frag)
+}
+$('list').onscroll=()=>{const l=$('list');if(l.scrollTop+l.clientHeight>=l.scrollHeight-400&&rendered<shown.length)moreRows()};
+function draw(){
+ const k=$('sort').selectedIndex,t=$('filter').selectedIndex,q=$('search').value.trim().toLowerCase();
+ shown=(results||files).filter(f=>(!t||t===type(f))&&f.Name.toLowerCase().includes(q));
+ const cmp=(a,b)=>k===1?a.Size-b.Size:k===2?type(a)-type(b):k===3?a.Modified-b.Modified:0;
+ shown.sort((a,b)=>Number(b.Dir)-Number(a.Dir)||(desc?-1:1)*(cmp(a,b)||collator.compare(a.Name,b.Name)));
+ $('content').className=view;
+ document.querySelectorAll('[data-view]').forEach(b=>b.classList.toggle('on',b.dataset.view===view));
+ $('order').replaceChildren(icon(desc?'down':'up'));
+ document.querySelectorAll('#head button').forEach((b,i)=>b.textContent=['名称','大小','类型','修改时间'][i]+(i===k?(desc?' ↓':' ↑'):''));
+ $('rows').replaceChildren();$('list').scrollTop=0;rendered=0;moreRows();selection();
+ $('empty').hidden=shown.length!==0;$('empty').textContent=controller?'搜索中…':q||t?'没有匹配项':virtual?'暂无记录':'当前目录为空';
+}
+document.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>{view=b.dataset.view;store('view',view);draw()});
+document.querySelectorAll('#head button').forEach((b,i)=>b.onclick=()=>{desc=i===$('sort').selectedIndex?!desc:false;$('sort').selectedIndex=i;draw()});
+$('filter').onchange=()=>{selected.clear();draw()};
+$('sort').onchange=()=>{desc=false;draw()};
+$('order').onclick=()=>{desc=!desc;draw()};
+function search(){
+ cancel();selected.clear();results=null;msg('');
+ const q=$('search').value.trim(),scope=$('scope').selectedIndex;
+ if(!q||!scope){draw();return}
+ results=[];const job=controller=new AbortController(),base=scope===2?[root]:chain;
+ $('cancel').hidden=false;draw();
+ delay=setTimeout(async()=>{
+  try{
+   const r=await fetch('search?id='+last(base).ID+'&q='+encodeURIComponent(q),{signal:job.signal});
+   if(!r.ok)throw Error('无法搜索，请稍后重试');
+   const reader=r.body.getReader(),decoder=new TextDecoder();
+   let pending='',clock=0;
+   while(controller===job){
+    const part=await reader.read();if(part.done||controller!==job)break;
+    pending+=decoder.decode(part.value,{stream:true});
+    const lines=pending.split('\n');pending=lines.pop();
+    for(const line of lines){
+     const info=JSON.parse(line);
+     if(info.chain)results.push({...last(info.chain),parents:base.concat(info.chain.slice(0,-1))});
+     else msg((info.done?'已扫描 ':'正在搜索 · ')+info.scanned+' 个目录'+(info.limited?' · 已达到结果上限，请缩小范围':'')+(info.skipped?' · 跳过 '+info.skipped+' 个不可读目录':''));
+    }
+    if(Date.now()-clock>450){draw();clock=Date.now()}
+   }
+  }catch(e){if(controller===job)msg('搜索未完成，请检查连接或缩小范围')}
+  finally{if(controller===job){cancel();draw()}}
+ },350)
+}
+$('cancel').onclick=()=>{cancel();draw();msg('搜索已取消')};
+$('search').oninput=$('scope').onchange=search;
+$('login').onsubmit=async e=>{
+ e.preventDefault();
+ try{
+ const r=await fetch('login',{method:'POST',headers:{'X-Kitewifi':'1'},body:$('password').value});$('password').value='';
+ if(r.ok)go([root],'',false);else $('error').textContent=r.status===429?'请稍后再试':'密码错误'
+ }catch{$('error').textContent='连接已断开'}
+};
+$('taskBtn').onclick=()=>$('tasks').showModal();$('hideTasks').onclick=()=>$('tasks').close();
+$('pick').onchange=async e=>{
+ const list=Array.from(e.target.files);e.target.value='';e.target.disabled=true;
+ let ok=0;$('tasks').showModal();
+ for(const f of list){
+ const job=task(f.name);
+ const status=await new Promise(resolve=>{
+ const x=new XMLHttpRequest(),start=Date.now();x.open('POST','upload?name='+encodeURIComponent(f.name));x.setRequestHeader('X-Kitewifi','1');
+ x.upload.onprogress=p=>{job.p.value=p.loaded/Math.max(1,f.size);job.s.textContent=size(p.loaded)+' / '+size(f.size)+' · '+size(Math.round(p.loaded*1000/Math.max(1,Date.now()-start)))+'/s'};
+ x.onloadend=()=>resolve(x.status);x.send(f);
+ });if(status===201){ok++;job.p.value=1}
+ job.s.textContent=status===201?'已上传至收件箱':'上传失败，请检查重名、权限和大小（单文件最多 4 GiB）'
+ }
+ e.target.disabled=false;$('taskHint').textContent='已发送到收件箱 '+ok+' / '+list.length;
+};
+setInterval(()=>{if(!$('app').hidden&&!document.hidden)fetch('ping').then(r=>{if(!r.ok)msg('分享已失效')}).catch(()=>msg('连接已断开'))},20000);
+if(location.hash.startsWith('#pw=')){
+ const pw=new URLSearchParams(location.hash.slice(1)).get('pw');
+ history.replaceState(null,'',location.pathname+location.search);
+ if(pw && pw.length<=64)$('password').value=pw;
+}
+go([root],'',false)
+</script></html>

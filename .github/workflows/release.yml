@@ -111,6 +111,10 @@ jobs:
           "version=$version" >> $env:GITHUB_OUTPUT
           Write-Host "version: $version"
 
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: android/netstack/go.mod
+          cache-dependency-path: android/netstack/go.sum
       - name: Install zig
         env:
           ZIG_VERSION: '0.16.0'

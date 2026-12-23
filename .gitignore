@@ -10,6 +10,9 @@
 /native/*.pdb
 /native/*.lib
 /native/respatch.exe
+/native/kwshare.exe
+/native/kwshare.lzms
+/native/pack-share.exe
 /native/app.res
 /native/embedded.h
 

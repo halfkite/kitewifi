@@ -37,9 +37,12 @@
 #include <wchar.h>
 
 #include "version.h"
+#include "install_info.h"
+#include "app_identity.h"
+#include <propsys.h>
+#include <propkey.h>
 
 #define PAYLOAD_RES_ID 101
-#define UNINST_REG_KEY L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\kwifi"
 #define KWIFI_TASK     L"\\KwifiAutoStart"
 
 /* Control IDs */
@@ -76,6 +79,9 @@ typedef struct {
 } setup_opts;
 
 static setup_opts g_opts;
+#ifdef KW_SELF_SETUP
+static int setupResult = ERROR_CANCELLED;
+#endif
 static HINSTANCE g_inst = NULL;
 static HWND g_hwnd = NULL;
 static HFONT g_font = NULL;
@@ -168,7 +174,18 @@ static BOOL create_shortcut(const wchar_t *lnkPath, const wchar_t *targetExe,
     if (args && args[0]) psl->lpVtbl->SetArguments(psl, args);
     if (workDir && workDir[0]) psl->lpVtbl->SetWorkingDirectory(psl, workDir);
     if (desc && desc[0]) psl->lpVtbl->SetDescription(psl, desc);
-    if (iconPath && iconPath[0]) psl->lpVtbl->SetIconLocation(psl, iconPath, 0);
+    if (iconPath && iconPath[0]) psl->lpVtbl->SetIconLocation(psl, iconPath, -1);
+    if (!args) {
+        IPropertyStore *store = NULL;
+        if (SUCCEEDED(psl->lpVtbl->QueryInterface(psl, &IID_IPropertyStore, (void **)&store))) {
+            PROPVARIANT value = {0};
+            value.vt = VT_LPWSTR;
+            value.pwszVal = KW_APP_ID;
+            if (SUCCEEDED(store->lpVtbl->SetValue(store, &PKEY_AppUserModel_ID, &value)))
+                store->lpVtbl->Commit(store);
+            store->lpVtbl->Release(store);
+        }
+    }
 
     IPersistFile *ppf = NULL;
     hr = psl->lpVtbl->QueryInterface(psl, &KW_IID_IPersistFile, (void **)&ppf);
@@ -179,11 +196,27 @@ static BOOL create_shortcut(const wchar_t *lnkPath, const wchar_t *targetExe,
         ppf->lpVtbl->Release(ppf);
     }
     psl->lpVtbl->Release(psl);
+    if (ok) SHChangeNotify(SHCNE_UPDATEITEM, SHCNF_PATHW, lnkPath, NULL);
     return ok;
 }
 
 static BOOL write_payload_exe(const wchar_t *destPath, DWORD *outSize)
 {
+#ifdef KW_SELF_SETUP
+    wchar_t source[MAX_PATH], temp[MAX_PATH*2];
+    WIN32_FILE_ATTRIBUTE_DATA attr;
+    if (!GetModuleFileNameW(NULL,source,MAX_PATH) ||
+        !GetFileAttributesExW(source,GetFileExInfoStandard,&attr)) return FALSE;
+    *outSize=attr.nFileSizeLow;
+    if (!_wcsicmp(source,destPath)) return TRUE;
+    swprintf(temp,MAX_PATH*2,L"%ls.%lu.tmp",destPath,GetCurrentProcessId());
+    if (!CopyFileW(source,temp,TRUE)) return FALSE;
+    if (MoveFileExW(temp,destPath,MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)) return TRUE;
+    DWORD error=GetLastError();
+    DeleteFileW(temp);
+    SetLastError(error);
+    return FALSE;
+#else
     HRSRC res = FindResourceW(NULL, MAKEINTRESOURCEW(PAYLOAD_RES_ID), MAKEINTRESOURCEW(10));
     if (!res) return FALSE;
     DWORD sz = SizeofResource(NULL, res);
@@ -199,6 +232,7 @@ static BOOL write_payload_exe(const wchar_t *destPath, DWORD *outSize)
     CloseHandle(h);
     if (outSize) *outSize = sz;
     return ok;
+#endif
 }
 
 static void run_hidden_wait(wchar_t *cmd, DWORD timeoutMs)
@@ -264,12 +298,18 @@ static int perform_install(const setup_opts *o, wchar_t *err, size_t errCch)
         return 2;
     }
 
-    stop_running_in_dir(o->installDir);
-
     wchar_t exeDest[MAX_PATH * 2], uninstDest[MAX_PATH * 2];
     _snwprintf(exeDest, MAX_PATH * 2, L"%s\\kitewifi.exe", o->installDir);
     _snwprintf(uninstDest, MAX_PATH * 2, L"%s\\uninstall.exe", o->installDir);
 
+    if (kw_inspect_exe(exeDest,NULL)==KW_NEWER ||
+        (!o->noReg && kw_install_info().kind==KW_NEWER)) {
+        lstrcpynW(err,L"已安装更高版本，请使用新版 kitewifi。",(int)errCch);
+        return 4;
+    }
+#ifndef KW_SELF_SETUP
+    stop_running_in_dir(o->installDir);
+#endif
     DWORD exeSize = 0;
     if (!write_payload_exe(exeDest, &exeSize)) {
         _snwprintf(err, errCch, L"写入 kitewifi.exe 失败 (错误 %lu)，请检查权限或关闭正在运行的程序",
@@ -277,10 +317,14 @@ static int perform_install(const setup_opts *o, wchar_t *err, size_t errCch)
         return 3;
     }
 
+    SHChangeNotify(SHCNE_UPDATEITEM, SHCNF_PATHW, exeDest, NULL);
     wchar_t selfPath[MAX_PATH] = {0};
     GetModuleFileNameW(NULL, selfPath, MAX_PATH);
     if (selfPath[0] && _wcsicmp(selfPath, uninstDest) != 0) {
-        CopyFileW(selfPath, uninstDest, FALSE);
+        if (!CopyFileW(selfPath, uninstDest, FALSE)) {
+            lstrcpynW(err,L"无法写入卸载程序，请检查目录权限。",(int)errCch);
+            return 5;
+        }
     }
 
     if (o->makeDesktop) {
@@ -327,6 +371,11 @@ static int perform_install(const setup_opts *o, wchar_t *err, size_t errCch)
             reg_set_dword(k, L"NoRepair", 1);
             RegCloseKey(k);
         }
+        wchar_t saved[MAX_PATH];
+        if (!load_reg_install_dir(saved,MAX_PATH) || _wcsicmp(saved,o->installDir)) {
+            lstrcpynW(err,L"无法保存安装位置，请检查管理员权限。",(int)errCch);
+            return 6;
+        }
     }
 
     if (o->enableAutostart) {
@@ -335,9 +384,14 @@ static int perform_install(const setup_opts *o, wchar_t *err, size_t errCch)
         run_hidden_wait(cmd, 15000);
     }
 
+#ifdef KW_SELF_SETUP
+    /* The original, unelevated owner launches the installed copy on success. */
+    setupResult = o->launchAfter ? 0 : KW_INSTALLED_NO_LAUNCH;
+#else
     if (o->launchAfter) {
         ShellExecuteW(NULL, L"open", exeDest, NULL, o->installDir, SW_SHOWNORMAL);
     }
+#endif
     return 0;
 }
 
@@ -612,15 +666,24 @@ static void parse_cli(void)
     }
 }
 
+#ifdef KW_SELF_SETUP
+int kw_self_setup(HINSTANCE inst, BOOL uninstall)
+#else
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, LPWSTR cmd, int show)
+#endif
 {
+#ifndef KW_SELF_SETUP
     (void)prev; (void)cmd; (void)show;
+#endif
     g_inst = inst;
     HRESULT comHr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
     INITCOMMONCONTROLSEX icc = { sizeof(icc), ICC_STANDARD_CLASSES };
     InitCommonControlsEx(&icc);
 
     parse_cli();
+#ifdef KW_SELF_SETUP
+    g_opts.uninstall=uninstall;
+#endif
 
     if (g_opts.uninstall) {
         if (!g_opts.silent) {
@@ -675,6 +738,11 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, LPWSTR cmd, int show)
     g_hwnd = CreateWindowExW(0, wc.lpszClassName, L"kitewifi 安装程序",
                              WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
                              x, y, w, h, NULL, NULL, inst, NULL);
+    if (!g_hwnd) {
+        MessageBoxW(NULL,L"无法创建安装向导，请重新运行程序。",L"kitewifi",MB_ICONERROR);
+        if (SUCCEEDED(comHr)) CoUninitialize();
+        return 1;
+    }
     ShowWindow(g_hwnd, SW_SHOW);
     UpdateWindow(g_hwnd);
 
@@ -686,5 +754,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, LPWSTR cmd, int show)
         }
     }
     if (SUCCEEDED(comHr)) CoUninitialize();
+#ifdef KW_SELF_SETUP
+    return setupResult;
+#else
     return 0;
+#endif
 }

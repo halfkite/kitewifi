@@ -124,6 +124,59 @@ async function api(path, options) {
   return data;
 }
 
+// Local installation is independent of online release checks.
+(()=>{
+  const banner=$('#installBanner'),button=$('#installLocal'),later=$('#localInstallLater');
+  const title=$('#installTitle'),detail=$('#installDetail');
+  let active=false,dismissed=false,waiting=false;
+  async function refresh(action='status'){
+    if(active||dismissed)return;
+    active=true;
+    button.disabled=true;
+    try{
+      const s=await api('/api/installation',{method:'POST',body:JSON.stringify({action})});
+      if(s.error)throw Error(s.error);
+      waiting=!!s.busy;
+      if(!waiting&&!['absent','older','repair'].includes(s.kind)){
+        banner.hidden=true;
+        return;
+      }
+      if(waiting){
+        title.textContent='安装向导已打开';
+        detail.textContent='完成安装后可切换到安装版。取消安装后仍可继续使用当前程序。';
+        button.textContent='等待安装';
+      }else if(s.kind==='older'){
+        title.textContent='本机安装的版本较旧';
+        detail.textContent='已安装 '+s.installedVersion+'，当前运行 '+s.current+'。可直接更新并保留配置，无需重新下载。';
+        button.textContent='更新安装';
+      }else if(s.kind==='repair'){
+        title.textContent='本机安装不完整';
+        detail.textContent='可以使用当前程序修复安装，保留已有配置。';
+        button.textContent='修复安装';
+      }else{
+        title.textContent='正在使用便携版 '+s.current;
+        detail.textContent='可以直接使用。安装后可创建桌面快捷方式，并设置开机自启。';
+        button.textContent='立即安装';
+      }
+      banner.hidden=false;
+    }catch(e){
+      if(action==='install')toast(e.message,true);
+      else console.warn('无法读取本机安装状态',e);
+    }finally{
+      active=false;
+      button.disabled=waiting;
+      later.disabled=waiting;
+      if(waiting)setTimeout(()=>refresh(),1500);
+    }
+  }
+  later.onclick=()=>{dismissed=true;banner.hidden=true;};
+  button.onclick=()=>{
+    if(fileActive&&!confirm('切换到安装版会中断本次文件分享。继续打开安装向导？'))return;
+    refresh('install');
+  };
+  refresh();
+})();
+
 // ---------------- tabs & log toggle ----------------
 
 function switchTab(tab) {
@@ -1249,6 +1302,7 @@ let nicsLoaded = false;
 const viewMap = {
   hotspot: $('#viewHotspot'),
   apps: $('#viewApps'),
+  files: $('#viewFiles'),
   campus: $('#viewCampus'),
   drivers: $('#viewDrivers'),
   diagnose: $('#viewDiagnose'),
@@ -1257,6 +1311,7 @@ const viewMap = {
 function switchView(name) {
   currentView = name;
   if (name === 'apps') refreshApps();
+  if (name === 'files') fileCommand('status');
   for (const [k, pane] of Object.entries(viewMap)) {
     if (pane) pane.hidden = k !== name;
   }
@@ -2218,6 +2273,189 @@ $('#appForm').onsubmit=async e=>{
 };
 for(const id of ['#appsSearch','#appsSort']) $(id).oninput=drawApps;
 setInterval(()=>{if(currentView==='apps' && !document.hidden && !$('#appEdit').open) refreshApps();},1500);
+
+let fileBusy=false,fileActive=false,filePolling=false,fileRevision=0,fileExpiry=0;
+let shareLoaded=false,manualPasswordRequired=false;
+const fsAuto=$('#fsAuto'),fsPass=$('#fsPass'),fsInclude=$('#fsInclude'),fsTimed=$('#fsTimed');
+function newSharePassword(){
+  const alphabet='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  return Array.from(crypto.getRandomValues(new Uint8Array(8)),n=>alphabet[n%alphabet.length]).join('');
+}
+function passwordMode(){
+  fsPass.readOnly=fsAuto.checked||fileActive;
+  $('#fsGenerate').hidden=!fsAuto.checked||fileActive;
+  fsInclude.disabled=fileActive||!fsAuto.checked;
+  if(!fsAuto.checked)fsInclude.checked=false;
+}
+function resetSharePassword(){
+  fsPass.type='password';$('#fsReveal').textContent='显示';
+  fsPass.value=fsAuto.checked?newSharePassword():'';
+  passwordMode();
+}
+fsAuto.onchange=()=>{manualPasswordRequired=false;resetSharePassword();};
+$('#fsGenerate').onclick=()=>{fsPass.value=newSharePassword();};
+$('#fsReveal').onclick=()=>{
+  fsPass.type=fsPass.type==='password'?'text':'password';
+  $('#fsReveal').textContent=fsPass.type==='password'?'显示':'隐藏';
+};
+$('#fsCopyPass').onclick=async()=>{
+  if(!fsPass.value)return toast('没有可复制的密码',true);
+  try{await navigator.clipboard.writeText(fsPass.value);toast('密码已复制');}
+  catch{toast('请显示密码后手动复制',true);}
+};
+resetSharePassword();
+fsTimed.onchange=()=>{$('#fsTimeOptions').hidden=!fsTimed.checked;};
+$('#fsDuration').onchange=()=>{$('#fsCustomRow').hidden=$('#fsDuration').value!=='custom';};
+function showShareTime(){
+  const label=$('#fsCountdown');
+  label.hidden=!fileExpiry;
+  if(!fileExpiry)return;
+  const seconds=Math.max(0,Math.ceil((fileExpiry-Date.now())/1000));
+  label.textContent=seconds?'将在 '+Math.floor(seconds/60)+' 分 '+seconds%60+' 秒后自动停止分享':'分享时间已到';
+}
+setInterval(showShareTime,1000);
+const fsMode=$('#fsMode');
+function updateScope(){
+  const single=fsMode.value==='folder',all=fsMode.value==='all';
+  $('#fsUploadHint').textContent='关闭时，对方只能浏览和下载。开启后，对方可以把文件发到'+(single?'共享文件夹':'当前用户主目录')+'下的「kitewifi 收件箱」，不能覆盖或删除已有文件。';
+  $('#fsSingle').hidden=!single;
+  $('#fsMulti').hidden=single;
+  $('#fsPass').placeholder=single?'可选，留空时凭链接访问':'必填，至少 6 位临时密码';
+  for(const box of document.querySelectorAll('#fsDisks input')){
+    if(all&&!box.disabled)box.dataset.previous=String(box.checked);
+    if(!all&&box.disabled)box.checked=box.dataset.previous==='true';
+    box.disabled=all;if(all)box.checked=true;
+  }
+}
+fsMode.onchange=updateScope;
+async function fileCommand(action){
+  const polling=action==='status';
+  if(fileBusy||(polling&&filePolling))return;
+  if(polling)filePolling=true;
+  else{fileBusy=true;fileRevision++;}
+  const revision=fileRevision;
+  const toggle=$('#fsToggle'),net=$('#fsAddress'),upload=$('#fsUpload'),pass=$('#fsPass');
+  if(!polling)toggle.disabled=true;
+  try{
+    const body={action};
+    if(action==='start'){
+      if(manualPasswordRequired&&!fsAuto.checked&&!pass.value)throw Error('上次使用了手动密码，请重新输入或勾选自动生成临时密码');
+      const duration=$('#fsDuration').value;
+      body.custom=Number(duration==='custom');
+      const minutes=fsTimed.checked?Number(duration==='custom'?$('#fsMinutes').value:duration):0;
+      if(fsTimed.checked&&(!Number.isInteger(minutes)||minutes<1||minutes>1440))throw Error('请输入 1 到 1440 之间的整数分钟数');
+      Object.assign(body,{generated:Number(fsAuto.checked),includePassword:Number(fsAuto.checked&&fsInclude.checked),durationSeconds:minutes*60});
+      const drives=Array.from(document.querySelectorAll('#fsDisks input:checked'),x=>x.value).join('');
+      if(fsMode.value==='drives'&&!drives)throw Error('请勾选要分享的磁盘');
+      if(fsMode.value!=='folder'&&Array.from(pass.value.trim()).length<6)throw Error('磁盘分享需要至少 6 位临时密码');
+      Object.assign(body,{address:net.value,password:pass.value,upload:Number(upload.checked),mode:fsMode.value,drives,
+        exclude:$('#fsExclude').value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean).join('|')});
+    }
+    const data=await api('/api/share',{method:'POST',body:JSON.stringify(body)});
+    if(revision!==fileRevision)return;
+    if(!data.ok||data.error)throw Error(data.error||'分享服务不可用');
+    const s=data.status,was=fileActive;
+    fileActive=!!s;
+    if(action!=='status'||was!==fileActive)$('#fsError').textContent=data.warning||'';
+    const saved=!shareLoaded&&data.last;
+    shareLoaded=true;
+    if(saved){
+      fsMode.value=saved.Mode;
+      $('#fsExclude').value=saved.Exclude.split('|').join('\n');
+      fsAuto.checked=saved.Generated;
+      manualPasswordRequired=saved.ManualPassword;
+      resetSharePassword();
+      fsInclude.checked=saved.Generated&&saved.IncludePassword;
+      upload.checked=saved.Upload;
+      fsTimed.checked=saved.DurationSeconds>0;
+      if(fsTimed.checked){
+        const minutes=saved.DurationSeconds/60;
+        $('#fsDuration').value=saved.Custom?'custom':String(minutes);
+        if(saved.Custom)$('#fsMinutes').value=minutes;
+      }
+      fsTimed.onchange();$('#fsDuration').onchange();
+    }
+    if(action==='start'&&s)manualPasswordRequired=!fsAuto.checked&&!!body.password;
+    if(!data.stopped){
+      const previous=saved?.Address||net.value;
+      const hot=status?.active&&status?.hotspotNic?.ipv4;
+      const choices=(data.addresses||[]).map(ip=>new Option((ip.split('/')[0]===hot?'本机热点 · ':'局域网 · ')+ip,ip));
+      const loop='127.0.0.1/32';
+      net.replaceChildren(new Option('仅本机，不开放局域网',loop),...choices);
+      const preferred=[hot,status?.uplinkNic?.ipv4,'192.168.137.1'].map(a=>choices.find(o=>o.value.split('/')[0]===a)).find(Boolean);
+      net.value=s?choices.find(o=>s.URL.startsWith('http://'+o.value.split('/')[0]+':'))?.value||loop:
+        previous||preferred?.value||choices[0]?.value||loop;
+      if(!net.value)net.value=loop;
+      $('#fsFolder').textContent=data.chosen||'尚未选择';
+      if(s)fsMode.value=data.mode||'folder';
+      if(!was){
+        if(s)$('#fsExclude').value=(data.excluded||'').split('|').join('\n');
+        const checked=s?Array.from(data.letters||''):saved?Array.from(saved.Drives):Array.from(document.querySelectorAll('#fsDisks input:checked'),x=>x.value);
+        $('#fsDisks').replaceChildren(...(data.drives||[]).map(d=>{
+          const label=document.createElement('label'),box=document.createElement('input');
+          box.type='checkbox';box.value=d.Letter;box.checked=checked.includes(d.Letter);
+          label.append(box,d.Letter+': '+d.Name+' · '+Math.round(d.Capacity/1073741824)+' GB');return label;
+        }));
+        updateScope();
+      }
+    }
+    if(s&&!was){
+      fsAuto.checked=!!s.TemporaryPassword;
+      pass.value=s.TemporaryPassword||'';
+      fsInclude.checked=!!s.IncludePassword;
+      upload.checked=!!s.Upload;
+      fsTimed.checked=!!s.ExpiresAt;fsTimed.onchange();
+      passwordMode();
+    }else if(!s&&(was||data.stopped)){
+      resetSharePassword();
+    }
+    if(was!==fileActive){
+      for(const control of $('#fsConfig').querySelectorAll('input,select,button,textarea')){
+        if(!['fsReveal','fsCopyPass','fsPass'].includes(control.id))control.disabled=fileActive;
+      }
+      passwordMode();
+      if(!fileActive)updateScope();
+      if(fileActive&&!fsAuto.checked)pass.placeholder=body.password?'已设置手动密码':'手动密码不会在此回显';
+      $('#fsCopyPass').hidden=$('#fsReveal').hidden=fileActive&&!fsAuto.checked;
+      $('#fsDuration').parentElement.hidden=fileActive;
+      $('#fsCustomRow').hidden=fileActive||$('#fsDuration').value!=='custom';
+      toggle.textContent=s?'停止分享':'开启分享';
+    }
+    fileExpiry=s?.ExpiresAt||0;showShareTime();
+    $('#fsState').textContent=s?(s.Upload?'允许上传 · kitewifi 收件箱':'只读分享中'):'未开启';
+    $('#fsCode').hidden=!s;
+    $('#fsLan').hidden=!s||s.URL===s.LocalURL;
+    const fragment=s?.IncludePassword&&s.TemporaryPassword?'#pw='+encodeURIComponent(s.TemporaryPassword):'';
+    $('#fsLocal').textContent=(s?.LocalURL||'')+fragment;
+    const url=$('#fsUrl');
+    if(s&&url.textContent!==s.URL+fragment){
+      url.textContent=s.URL+fragment;
+      const qr=window.qrcodegen.QrCode,c=qr.encodeText(url.textContent,qr.Ecc.MEDIUM),canvas=$('#fsQr');
+      canvas.width=canvas.height=(c.size+8)*8;
+      const ctx=canvas.getContext('2d');ctx.fillStyle='white';ctx.fillRect(0,0,canvas.width,canvas.height);
+      ctx.fillStyle='black';
+      for(let y=0;y<c.size;y++)for(let x=0;x<c.size;x++)if(c.getModule(x,y))ctx.fillRect((x+4)*8,(y+4)*8,8,8);
+    }
+    if(!s)url.textContent='';
+    $('#fsCount').textContent=s?'在线地址 '+s.Online+' · 最近 30 条':'';
+    const rows=$('#fsRows');rows.textContent='暂无传输记录';
+    if(s?.Transfers?.length){
+      rows.replaceChildren();
+      for(const t of s.Transfers){
+        const row=document.createElement('div'),info=document.createElement('small');
+        row.textContent=t.Name+' · '+t.Client;
+        info.textContent=t.State+' · '+fmtRate(t.Bytes).replace('/s','')+(t.State.endsWith('中')?' · '+fmtRate(t.Bytes*1000/Math.max(1,Date.now()-t.Started)):'');
+        row.append(info);rows.append(row);
+      }
+    }
+  }catch(e){if(revision===fileRevision)$('#fsError').textContent=e.message;}
+  finally{if(polling)filePolling=false;else{fileBusy=false;toggle.disabled=false;}}
+}
+$('#fsChoose').onclick=()=>fileCommand('choose');
+$('#fsCopyLocal').onclick=async()=>{try{await navigator.clipboard.writeText($('#fsLocal').textContent);toast('本机链接已复制');}catch{toast('请手动复制本机链接',true);}};
+$('#fsCopy').onclick=async()=>{try{await navigator.clipboard.writeText($('#fsUrl').textContent);toast('分享链接已复制');}catch{toast('请手动复制分享链接',true);}};
+$('#fsToggle').onclick=()=>fileCommand(fileActive?'stop':'start');
+setInterval(()=>{if(currentView==='files'&&fileActive&&!document.hidden)fileCommand('status');},1800);
 
 // The native updater owns the network job, even after this dialog is closed.
 (() => {

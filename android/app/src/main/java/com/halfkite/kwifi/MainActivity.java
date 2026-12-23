@@ -63,6 +63,7 @@ public final class MainActivity extends Activity implements HotspotEngine.Listen
     private static final int TAB_SETTINGS = 3;
     private AppsPage appsPage;
     private UpdatePanel updatePanel;
+    private FileSharePanel filePanel;
 
     private ConfigStore store;
     private PrivilegeExecutor priv;
@@ -202,6 +203,14 @@ public final class MainActivity extends Activity implements HotspotEngine.Listen
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if(request==FileSharePanel.PICK){
+            if(result==RESULT_OK && data!=null && data.getData()!=null){
+                if(filePanel==null)filePanel=new FileSharePanel(this);
+                filePanel.selected(data.getData(),data.getFlags());
+                filePanel.open(lastSnap.active?lastSnap.apIface:"");
+            }
+            return;
+        }
         if (request == AppsPage.REQUEST_VPN) {
             if (result == RESULT_OK) AppVpn.apply(this);
             else toast("未授权 VPN，应用规则未生效");
@@ -230,6 +239,7 @@ public final class MainActivity extends Activity implements HotspotEngine.Listen
 
     @Override
     protected void onDestroy() {
+        if(filePanel!=null)filePanel.close();
         if (updatePanel != null) updatePanel.close();
         actionExecutor.shutdownNow();
         super.onDestroy();
@@ -506,6 +516,12 @@ public final class MainActivity extends Activity implements HotspotEngine.Listen
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         qrLp.topMargin = dp(10);
         hero.addView(qrButton, qrLp);
+        TextView files=UiFactory.button(this,"局域网文件分享",palette.panel,palette.stroke,palette.text,palette);
+        files.setOnClickListener(v->{
+            if(filePanel==null)filePanel=new FileSharePanel(this);
+            filePanel.open(lastSnap.active?lastSnap.apIface:"");
+        });
+        hero.addView(files,new LinearLayout.LayoutParams(qrLp));
         page.addView(hero);
 
         // Telemetry Card

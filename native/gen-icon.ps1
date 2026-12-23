@@ -1,51 +1,50 @@
 $ErrorActionPreference = 'Stop'
-Add-Type -AssemblyName System.Drawing
-
+Add-Type -AssemblyName PresentationCore, WindowsBase
 $out = Join-Path $PSScriptRoot 'app.ico'
-$sizes = @(16, 24, 32, 48, 64, 128, 256)
+$source = Join-Path $PSScriptRoot '..\android\netstack\share\brand.svg'
+[xml]$document = [IO.File]::ReadAllText($source)
+$svg = $document.DocumentElement
+if ($svg.viewBox -ne '0 0 64 64') { throw 'Expected 64-unit brand artwork' }
+
+# The shared mark uses only paths, a circle and a two-stop gradient.
+# WPF parses the SVG path commands directly, with no browser or image package.
+$g = $svg.defs.linearGradient
+$gradient = [Windows.Media.LinearGradientBrush]::new()
+$gradient.StartPoint = [Windows.Point]::Parse("$($g.x1),$($g.y1)")
+$gradient.EndPoint = [Windows.Point]::Parse("$($g.x2),$($g.y2)")
+foreach ($stop in $g.stop) {
+  $gradient.GradientStops.Add([Windows.Media.GradientStop]::new(
+    [Windows.Media.ColorConverter]::ConvertFromString($stop.'stop-color'), [double]$stop.offset))
+}
+$sizes = @(16,20,24,28,32,40,48,64,128,256)
 $pngs = @()
-
 foreach ($s in $sizes) {
-  $bmp = New-Object System.Drawing.Bitmap($s, $s)
-  $g = [System.Drawing.Graphics]::FromImage($bmp)
-  $g.SmoothingMode = 'AntiAlias'
-  $g.Clear([System.Drawing.Color]::Transparent)
-
-  $rect = New-Object System.Drawing.Rectangle(0, 0, $s, $s)
-  $round = New-Object System.Drawing.Drawing2D.GraphicsPath
-  $r = [Math]::Max(2, [int]($s * 0.22))
-  $round.AddArc(0, 0, $r * 2, $r * 2, 180, 90)
-  $round.AddArc($s - $r * 2, 0, $r * 2, $r * 2, 270, 90)
-  $round.AddArc($s - $r * 2, $s - $r * 2, $r * 2, $r * 2, 0, 90)
-  $round.AddArc(0, $s - $r * 2, $r * 2, $r * 2, 90, 90)
-  $round.CloseFigure()
-
-  $c1 = [System.Drawing.Color]::FromArgb(255, 47, 107, 255)
-  $c2 = [System.Drawing.Color]::FromArgb(255, 96, 165, 250)
-  $brush = New-Object System.Drawing.Drawing2D.LinearGradientBrush($rect, $c1, $c2, 45)
-  $g.FillPath($brush, $round)
-
-  # wifi arcs + dot
-  $pen = New-Object System.Drawing.Pen([System.Drawing.Color]::White, [Math]::Max(1.1, $s * 0.075))
-  $pen.StartCap = 'Round'
-  $pen.EndCap = 'Round'
-  $cx = $s / 2.0
-  $cy = $s * 0.72
-  foreach ($k in 1..3) {
-    $rad = $s * 0.16 * $k
-    $g.DrawArc($pen, $cx - $rad, $cy - $rad, $rad * 2, $rad * 2, 205, 130)
+  $visual = [Windows.Media.DrawingVisual]::new()
+  $dc = $visual.RenderOpen()
+  $dc.PushTransform([Windows.Media.ScaleTransform]::new($s/64.0,$s/64.0))
+  foreach ($item in $svg.path) {
+    $pen = $null
+    $fill = $null
+    if ($item.fill -eq 'url(#g)') { $fill = $gradient }
+    elseif ($item.fill -ne 'none') { throw 'Unexpected brand fill' }
+    if ($item.stroke) {
+      $pen = [Windows.Media.Pen]::new([Windows.Media.Brush]$item.stroke,[double]$item.'stroke-width')
+      $pen.StartLineCap = $pen.EndLineCap = 'Round'
+    }
+    $dc.DrawGeometry($fill,$pen,[Windows.Media.Geometry]::Parse($item.d))
   }
-  $dot = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::White)
-  $d = [Math]::Max(1.6, $s * 0.085)
-  $g.FillEllipse($dot, $cx - $d / 2, $cy - $d / 2, $d, $d)
-
-  $g.Dispose()
-  $ms = New-Object System.IO.MemoryStream
-  $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
-  $pngs += , $ms.ToArray()
+  $dot = $svg.circle
+  $dc.DrawEllipse([Windows.Media.Brush]$dot.fill,$null,[Windows.Point]::new($dot.cx,$dot.cy),$dot.r,$dot.r)
+  $dc.Pop()
+  $dc.Close()
+  $bmp = [Windows.Media.Imaging.RenderTargetBitmap]::new($s,$s,96,96,[Windows.Media.PixelFormats]::Pbgra32)
+  $bmp.Render($visual)
+  $encoder = [Windows.Media.Imaging.PngBitmapEncoder]::new()
+  $encoder.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create($bmp))
+  $ms = [IO.MemoryStream]::new()
+  $encoder.Save($ms)
+  $pngs += ,$ms.ToArray()
   $ms.Dispose()
-  $bmp.Dispose()
-  $brush.Dispose(); $pen.Dispose(); $dot.Dispose(); $round.Dispose()
 }
 
 # write ICO container (PNG-compressed entries, Vista+)

@@ -7,19 +7,19 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/halfkite/kitewifi/releases/tag/v1.5.1"><img alt="版本 1.5.1" src="https://img.shields.io/badge/release-v1.5.1-079669"></a>
+  <a href="https://github.com/halfkite/kitewifi/releases/tag/v1.6.2"><img alt="版本 1.6.2" src="https://img.shields.io/badge/release-v1.6.2-079669"></a>
   <a href="https://github.com/halfkite/kitewifi/actions/workflows/build.yml"><img alt="构建状态" src="https://github.com/halfkite/kitewifi/actions/workflows/build.yml/badge.svg?branch=main"></a>
   <a href="LICENSE"><img alt="MIT 许可证" src="https://img.shields.io/badge/license-MIT-2563eb"></a>
   <a href="CHANGELOG.md">更新日志</a>
 </p>
 
-## 下载 v1.5.1
+## 下载 v1.6.2
 
 | 平台 | 下载 | 适用场景 |
 | --- | --- | --- |
-| Windows 10 / 11 x64 | [便携版 EXE](https://github.com/halfkite/kitewifi/releases/download/v1.5.1/kitewifi-1.5.1.exe) | 单文件，双击运行 |
-| Windows 10 / 11 x64 | [安装向导 EXE](https://github.com/halfkite/kitewifi/releases/download/v1.5.1/kitewifi-setup-1.5.1.exe) | 选择安装位置，创建快捷方式，可设置开机自启 |
-| Android 8.0 及以上 | [Android APK](https://github.com/halfkite/kitewifi/releases/download/v1.5.1/kitewifi-1.5.1.apk) | 在手机上开启和管理热点 |
+| Windows 10 / 11 x64 | [便携版 EXE](https://github.com/halfkite/kitewifi/releases/download/v1.6.2/kitewifi-1.6.2.exe) | 单文件，双击运行 |
+| Windows 10 / 11 x64 | [安装向导 EXE](https://github.com/halfkite/kitewifi/releases/download/v1.6.2/kitewifi-setup-1.6.2.exe) | 选择安装位置，创建快捷方式，可设置开机自启 |
+| Android 8.0 及以上 | [Android APK](https://github.com/halfkite/kitewifi/releases/download/v1.6.2/kitewifi-1.6.2.apk) | 在手机上开启和管理热点 |
 
 [查看所有版本和 SHA-256 校验值](https://github.com/halfkite/kitewifi/releases) · [扫码连接](#扫码连接) · [Android 诊断](#android-网络与权限诊断) · [校园网](#校园网自动登录) · [常见问题](#常见问题) · [源码构建](#从源码构建)
 
@@ -59,6 +59,23 @@
 </td>
 </tr>
 </table>
+
+## Windows 便携启动与安装（v1.6.2）
+
+双击 `kitewifi.exe` 即可使用。未安装时点击顶部「立即安装」，本机版本较旧时点击「更新安装」。安装使用当前文件，无需联网，确认后才请求管理员权限。选择「稍后再说」可继续便携运行。安装向导默认保留已有配置和安装位置。切换进程会结束本次文件分享。
+
+## 局域网文件分享（v1.6.2）
+
+Windows 进入「文件分享」，Android 10 及以上在总览点击「局域网文件分享」。接收端使用普通浏览器即可。
+
+1. Windows 默认分享单个文件夹，也可选择多个本地磁盘或「整个电脑」。磁盘模式需至少 6 位临时密码和本机确认，包含开启时可用的本地固定磁盘及可移动盘，排除网络映射盘。会跳过隐藏、系统、链接和部分敏感目录，但个人文档仍可能被下载。请在排除框逐行填写不希望公开的文件夹完整路径。Android 使用系统文件夹选择器授权。
+2. 默认本机入口使用 `127.0.0.1`。局域网一栏选择需要开放的网卡，优先使用检测到的热点，也可选「仅本机」。分享启动后会显示可复制的本机链接。如果开放局域网，还会单独生成同网段可访问的链接及二维码。请把局域网链接发给其他设备。本机管理后台仍只监听回环地址。
+3. 默认自动生成 8 位临时密码，可显示、复制或在开启前重新生成。取消勾选可手动设置密码。点击「开启分享」后，把链接和密码发给对方。若勾选「链接和二维码附带临时密码」，对方扫码或打开链接后只需点击「进入分享」。该选项默认关闭，只适用于自动生成的密码。**拿到带密码链接或二维码的人都能访问。HTTP 传输未加密，请仅在可信网络使用。**
+4. 左侧目录树可展开、拖动调整宽度，手机端点左上角菜单打开。右侧支持详细信息、列表、大图标，按名称、大小、类型或修改时间排序。可收藏文件夹、查看最近访问的目录、预览常见图片和音视频。选中多个文件可直接下载 ZIP，每批最多 150 个。单文件分段下载需要文件支持随机读取。若无法访问，请检查所选网卡、防火墙和无线客户端隔离设置。
+5. 分享不会自动开启，首次使用默认只读。开启成功后会记住共享位置、网卡、上传权限、密码选项和定时设置。下次开启前请核对范围及上传开关。上次的网卡不可用时会退回仅本机，文件夹授权失效时请重新选择。临时密码和链接每次更新，手动密码需重新输入。文件只写入「kitewifi 收件箱」，单文件夹模式位于共享文件夹下，磁盘模式位于当前 Windows 用户主目录下。该目录及以点开头的文件和目录不出现在访客列表。同名文件拒绝覆盖，上传单个文件最大 4 GiB。访客无法删除或重命名文件。打开收到的文件前请确认来源。
+6. 关闭窗口或面板后分享仍会继续。开启前可勾选「定时关闭分享」，选择预设时长或输入 1–1440 分钟。计时从开启分享时开始，到时会断开正在传输的连接，旧链接失效。未启用定时时，请点击「停止分享」结束。Android 也可从前台服务通知停止分享。重新启动应用不会自动开启分享。分享面板可查看最近 30 条传输和近 45 秒内活跃的客户端 IP 数量。
+
+搜索框可选「当前目录」「含子目录」或「全部共享」。递归搜索可随时取消，单次最多扫描 5 万个目录、返回 2,000 项。单目录最多读取 1 万项。右键或点文件旁的更多菜单可定位到所在文件夹。收藏及最近访问保存在本次分享对应的浏览器标签页中。
 
 ## 管理本机应用（v1.5.1）
 
@@ -182,7 +199,9 @@ kitewifi-setup.exe --uninstall    卸载已安装的 kitewifi（支持配合 /S 
 
 ## 从源码构建
 
-### Windows 端（需 Windows 与 `zig 0.16.0`）
+### Windows 端（需 Windows、`zig 0.16.0` 与 Go 1.27.1 或更高版本）
+
+将 Zig 与 Go 加入 PATH。构建脚本会把独立分享组件 `kwshare.exe` 嵌入便携版。两端共用 `android/netstack/share` 中的服务及访客网页。可在 `android/netstack` 运行 `go test ./...` 检查权限、文件范围及读写行为。
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File native\build.ps1
@@ -205,7 +224,7 @@ cd android
 ./gradlew testReleaseUnitTest assembleRelease
 ```
 
-Gradle 产物位于 `android/app/build/outputs/apk/release/app-release.apk`。PowerShell 构建脚本还会生成 `android/kitewifi-1.5.1.apk` 并归档到 `builds\`。Android 转发使用 gVisor netstack，详见[网络组件许可证](android/app/src/main/assets/network-licenses.txt)。
+Gradle 产物位于 `android/app/build/outputs/apk/release/app-release.apk`。PowerShell 构建脚本还会生成 `android/kitewifi-1.6.2.apk` 并归档到 `builds\`。Android 转发使用 gVisor netstack，详见[网络组件许可证](android/app/src/main/assets/network-licenses.txt)。
 
 要让 Android 发布包可连续覆盖更新，在 GitHub Actions Secrets 配置同一密钥库的 `KWIFI_KEYSTORE_BASE64`、`KWIFI_KEYSTORE_PASSWORD`、`KWIFI_KEY_ALIAS` 和 `KWIFI_KEY_PASSWORD`。本地签名改用 `KWIFI_KEYSTORE_PATH` 指定文件，其他三项使用同名环境变量。未配置密钥库时仍使用调试签名，无法保证跨机器或跨构建覆盖安装。
 

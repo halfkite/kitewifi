@@ -5,7 +5,8 @@
 /* native/server.c */
 int   srv_write_wv2_loader(const wchar_t *path);
 DWORD srv_wv2_loader_size(void);
-void  srv_start(HINSTANCE inst, const wchar_t *exeDir, const wchar_t *dataDir, int port);
+/* Returns the bound loopback port, or zero if the console could not start. */
+int   srv_start(HINSTANCE inst, const wchar_t *exeDir, const wchar_t *dataDir, int port);
 void  srv_stop(void);
 
 /* native/kwifi.c - exposed to the backend */

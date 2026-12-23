@@ -4,6 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>kitewifi</title>
+<link rel="icon" type="image/svg+xml" href="/brand.svg">
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('rw-theme')||'light'}catch(e){}</script>
 <link rel="stylesheet" href="/styles.css" />
 </head>
@@ -12,21 +13,16 @@
 <header class="topbar">
   <div class="topbar-inner">
     <div class="brand">
-      <span class="brand-mark" aria-hidden="true">
-        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
-          <path d="M4.5 9.5a11 11 0 0 1 15 0"/>
-          <path d="M7.8 13a6.5 6.5 0 0 1 8.4 0"/>
-          <circle cx="12" cy="17" r="1.4" fill="currentColor" stroke="none"/>
-        </svg>
-      </span>
+      <img class="brand-mark" src="/brand.svg" width="30" height="30" alt="">
       <button type="button" class="brand-name" id="aboutOpen" title="关于 kitewifi 和使用指南" aria-label="关于 kitewifi">kitewifi</button>
-      <button id="topVer" class="badge badge-mono" title="检查软件更新">1.5.1</button>
+      <button id="topVer" class="badge badge-mono" title="检查软件更新">1.6.2</button>
       <span id="dpBadge" class="badge" hidden>数据面</span>
     </div>
 
     <nav class="top-nav" role="tablist" aria-label="功能导航">
       <button class="top-nav-btn active" type="button" data-view="hotspot" role="tab" aria-selected="true">热点控制台</button>
       <button class="top-nav-btn" type="button" data-view="apps" role="tab" aria-selected="false">应用管理</button>
+      <button class="top-nav-btn" type="button" data-view="files" role="tab" aria-selected="false">文件分享</button>
       <button class="top-nav-btn" type="button" data-view="campus" role="tab" aria-selected="false">校园网</button>
       <button class="top-nav-btn" type="button" data-view="drivers" role="tab" aria-selected="false">网卡与驱动</button>
       <button class="top-nav-btn" type="button" data-view="diagnose" role="tab" aria-selected="false">网络诊断</button>
@@ -47,6 +43,12 @@
 </header>
 
 <main class="layout">
+  <section id="installBanner" class="banner" aria-live="polite" hidden>
+    <img src="/brand.svg" width="36" height="36" alt="">
+    <div class="banner-text"><b id="installTitle"></b><small id="installDetail"></small></div>
+    <button class="btn btn-primary small" id="installLocal" type="button">立即安装</button>
+    <button class="ghost-btn" id="localInstallLater" type="button">稍后再说</button>
+  </section>
   <div id="staleBanner" class="banner banner-warn" hidden>
     <div class="banner-text">
       <b>后台服务版本不一致</b>
@@ -295,6 +297,52 @@
   </section>
   </div>
 
+<div class="view-pane" id="viewFiles" hidden>
+  <section class="card">
+    <div class="card-head"><h2>局域网文件分享</h2><span id="fsState" class="badge">未开启</span></div>
+    <div class="fs-layout">
+      <div>
+        <fieldset id="fsConfig">
+          <label>共享范围<select id="fsMode"><option value="folder">指定文件夹</option><option value="drives">指定磁盘（可多选）</option><option value="all">整个电脑</option></select></label>
+          <div class="app-line" id="fsSingle"><button id="fsChoose" class="ghost-btn">选择文件夹</button><span id="fsFolder">尚未选择</span></div>
+          <div id="fsMulti" hidden>
+            <div id="fsDisks"></div>
+            <p class="hint">包含个人文件。会跳过隐藏、系统、链接和部分敏感目录，请另外排除含隐私的文件夹。开启上传后，文件仅存入当前用户主目录下的「kitewifi 收件箱」。</p>
+            <textarea id="fsExclude" rows="2" placeholder="排除文件夹，每行一个完整路径，比如 D:\私人资料" aria-label="排除文件夹"></textarea>
+          </div>
+          <label>本机 IP<select id="fsIP"><option>127.0.0.1</option></select></label>
+          <label>同时开放局域网<select id="fsAddress"></select></label>
+          <label>自动生成临时密码<input id="fsAuto" type="checkbox" checked autocomplete="off"></label>
+          <div class="app-line fs-password"><label for="fsPass">访问密码</label>
+            <input id="fsPass" type="password" autocomplete="new-password" maxlength="64" placeholder="可选，留空时凭链接访问">
+            <button id="fsReveal" class="ghost-btn">显示</button><button id="fsGenerate" class="ghost-btn">重新生成</button>
+            <button id="fsCopyPass" class="ghost-btn">复制密码</button>
+          </div>
+          <label>链接和二维码附带临时密码<input id="fsInclude" type="checkbox" autocomplete="off"></label>
+          <p class="hint">使用自动生成的密码时可勾选。对方打开链接或扫码后会自动填入密码，点击「进入分享」即可访问。请勿转发给陌生人。</p>
+          <label>允许其他设备上传文件<input class="switch" type="checkbox" id="fsUpload" autocomplete="off"></label>
+          <p class="hint" id="fsUploadHint"></p>
+          <label>定时关闭分享<input class="switch" type="checkbox" id="fsTimed" autocomplete="off"></label>
+          <div id="fsTimeOptions" hidden>
+            <label>多久后停止<select id="fsDuration"><option value="10">10 分钟</option><option value="30" selected>30 分钟</option><option value="60">1 小时</option><option value="120">2 小时</option><option value="360">6 小时</option><option value="custom">自定义</option></select></label>
+            <div id="fsCustomRow" hidden><label>自定义分钟数（1–1440）<input id="fsMinutes" type="number" min="1" max="1440" value="30"></label></div>
+            <p class="hint">从开启分享时开始计时。到时链接失效，正在传输的文件也会中断。</p>
+          </div>
+        </fieldset>
+        <p id="fsHint" class="hint">关闭窗口后仍会继续分享。点击「停止分享」或等到计时结束，其他设备就无法再访问。文件和密码通过 HTTP 明文传输，请只在可信的 Wi-Fi 或热点下使用。</p>
+        <strong id="fsCountdown" hidden></strong>
+        <p id="fsError" role="alert"></p>
+        <button id="fsToggle" class="btn btn-primary">开启分享</button>
+      </div>
+      <div id="fsCode" hidden><div id="fsLan"><canvas id="fsQr"></canvas><p>局域网访问 · 同一网络扫码</p>
+        <a id="fsUrl"></a><button id="fsCopy" class="ghost-btn">复制局域网链接</button></div>
+        <p>本机访问</p><span id="fsLocal"></span><button id="fsCopyLocal" class="ghost-btn">复制本机链接</button></div>
+    </div>
+  </section>
+  <section class="card"><div class="card-head"><h2>本次传输</h2><span id="fsCount" class="muted"></span></div>
+    <div id="fsRows" class="muted">暂无传输记录</div>
+  </section>
+</div>
 <div class="view-pane" id="viewApps" hidden>
   <section class="card">
     <div class="card-head">
@@ -693,7 +741,7 @@
 </dialog>
 <dialog id="aboutDialog" class="dialog about-sheet" aria-labelledby="aboutTitle">
   <div class="share-title">
-    <h2 id="aboutTitle">kitewifi <small>v1.5.1</small></h2>
+    <h2 id="aboutTitle">kitewifi <small>v1.6.2</small></h2>
     <button type="button" class="icon-btn" id="aboutClose" aria-label="关闭">×</button>
   </div>
   <p class="about-lead">在电脑上共享网络，管理接入热点的设备。</p>
