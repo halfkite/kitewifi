@@ -53,7 +53,6 @@ extern void kg_webview_close(void);
 
 static unsigned short g_port = 17899;
 static HICON g_icon = NULL;
-static BOOL g_uiWasOpen = FALSE;
 static BOOL g_trayAdded = FALSE;
 static UINT g_wmTaskbarCreated = 0;
 static HWND g_hwnd = NULL;
@@ -381,11 +380,6 @@ static void open_ui(void)
     }
 }
 
-static BOOL ui_window_exists(void)
-{
-    return kg_webview_alive() ? TRUE : FALSE;
-}
-
 static void close_ui(void)
 {
     if (kg_webview_alive()) kg_webview_close();
@@ -602,13 +596,6 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                 DestroyWindow(hwnd);
                 return 0;
             }
-
-            BOOL open = ui_window_exists();
-            if (g_uiWasOpen && !open) {
-                balloon(hwnd, APP_TITLE,
-                        L"界面已关闭，热点仍在右下角运行。右键图标可打开界面或退出。");
-            }
-            g_uiWasOpen = open;
         }
         return 0;
 
@@ -1022,7 +1009,6 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
     } else {
         logf_("tray only: interface not opened");
     }
-    g_uiWasOpen = ui_window_exists();
 
     MSG msg;
     while (GetMessageW(&msg, NULL, 0, 0)) {

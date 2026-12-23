@@ -7,3 +7,4 @@
 }
 -keep class rikka.shizuku.** { *; }
 -dontwarn android.net.wifi.WifiManager
+-keep class com.halfkite.kwifi.AppVpn { *; }

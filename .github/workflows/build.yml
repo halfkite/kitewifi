@@ -41,6 +41,23 @@ jobs:
           if (-not (Test-Path kitewifi.exe)) { throw 'kitewifi.exe was not produced' }
           if (-not (Test-Path kitewifi-setup.exe)) { throw 'kitewifi-setup.exe was not produced' }
 
+      - name: Test application traffic controls offline
+        run: |
+          zig c++ -std=c++17 -target x86_64-windows-gnu -O2 -UNDEBUG -I native/include tests/app_engine_test.cpp native/win/WinDivert.lib -liphlpapi -lws2_32 -lfwpuclnt -o app_engine_test.exe
+          if ($LASTEXITCODE -ne 0) { throw 'Traffic test compile failed' }
+          $env:PATH="$PWD\native\win;$env:PATH"
+          .\app_engine_test.exe
+          if ($LASTEXITCODE -ne 0) { throw 'Traffic tests failed' }
+          .\native\win\ttlfix.exe --selftest
+          if ($LASTEXITCODE -ne 0) { throw 'Helper tests failed' }
+
+      - name: Test release metadata and package validation offline
+        run: |
+          zig c++ -std=c++17 -target x86_64-windows-gnu -O2 -UNDEBUG tests/update_test.cpp -lwinhttp -lbcrypt -lcrypt32 -lshell32 -ladvapi32 -o release_check.exe
+          if ($LASTEXITCODE -ne 0) { throw 'Updater test compile failed' }
+          .\release_check.exe
+          if ($LASTEXITCODE -ne 0) { throw 'Updater tests failed' }
+
       - name: Show fingerprint
         run: |
           foreach ($f in @('kitewifi.exe', 'kitewifi-setup.exe')) {
@@ -91,6 +108,12 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: android/netstack/go.mod
+          cache-dependency-path: android/netstack/go.sum
+      - name: Verify network engine
+        run: cd android/netstack && go test ./...
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 

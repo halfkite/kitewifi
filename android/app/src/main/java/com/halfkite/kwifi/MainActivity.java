@@ -59,7 +59,10 @@ import java.util.concurrent.Executors;
 public final class MainActivity extends Activity implements HotspotEngine.Listener {
     private static final int TAB_OVERVIEW = 0;
     private static final int TAB_DEVICES = 1;
-    private static final int TAB_SETTINGS = 2;
+    private static final int TAB_APPS = 2;
+    private static final int TAB_SETTINGS = 3;
+    private AppsPage appsPage;
+    private UpdatePanel updatePanel;
 
     private ConfigStore store;
     private PrivilegeExecutor priv;
@@ -83,8 +86,8 @@ public final class MainActivity extends Activity implements HotspotEngine.Listen
     // Root views rebuilt on theme switch
     private LinearLayout rootLayout;
     private FrameLayout contentFrame;
-    private final ScrollView[] tabScrolls = new ScrollView[3];
-    private final TextView[] navBtns = new TextView[3];
+    private final View[] tabScrolls = new View[4];
+    private final TextView[] navBtns = new TextView[4];
 
     // Header
     private TextView privBadge;
@@ -168,8 +171,15 @@ public final class MainActivity extends Activity implements HotspotEngine.Listen
     }
 
     @Override
+    public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if(focused && updatePanel!=null)updatePanel.onFocus();
+    }
+
+    @Override
     protected void onResume() {
         super.onResume();
+        if (currentTab == TAB_APPS) appsPage.show();
         priv.refreshShizukuPermission();
         engine.requestRefresh();
     }
@@ -182,6 +192,7 @@ public final class MainActivity extends Activity implements HotspotEngine.Listen
 
     @Override
     protected void onStop() {
+        appsPage.hide();
         if (share != null) share.hide();
         engine.removeListener(this);
         engine.pausePolling();
@@ -191,7 +202,10 @@ public final class MainActivity extends Activity implements HotspotEngine.Listen
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
-        if (request == SAVE_REPORT) {
+        if (request == AppsPage.REQUEST_VPN) {
+            if (result == RESULT_OK) AppVpn.apply(this);
+            else toast("未授权 VPN，应用规则未生效");
+        } else if (request == SAVE_REPORT) {
             String report = pendingReport;
             pendingReport = null;
             if (result != RESULT_OK || data == null || data.getData() == null) return;
@@ -216,6 +230,7 @@ public final class MainActivity extends Activity implements HotspotEngine.Listen
 
     @Override
     protected void onDestroy() {
+        if (updatePanel != null) updatePanel.close();
         actionExecutor.shutdownNow();
         super.onDestroy();
     }
@@ -264,6 +279,8 @@ public final class MainActivity extends Activity implements HotspotEngine.Listen
         topbar.addView(brandTitle);
 
         TextView verBadge = UiFactory.badge(this, BuildConfig.VERSION_NAME, palette.panel, palette.text2);
+        if (updatePanel != null) updatePanel.close();
+        updatePanel = new UpdatePanel(this, verBadge);
         verBadge.setTypeface(Typeface.MONOSPACE);
         LinearLayout.LayoutParams vblp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -301,8 +318,11 @@ public final class MainActivity extends Activity implements HotspotEngine.Listen
         contentFrame = new FrameLayout(this);
         tabScrolls[TAB_OVERVIEW] = wrapScroll(buildOverviewPage());
         tabScrolls[TAB_DEVICES] = wrapScroll(buildDevicesPage());
+        if (appsPage != null) appsPage.hide();
+        appsPage = new AppsPage(this, palette, actionExecutor);
+        tabScrolls[TAB_APPS] = appsPage;
         tabScrolls[TAB_SETTINGS] = wrapScroll(buildSettingsPage());
-        for (int i = 0; i < 3; i++) {
+        for (int i = 0; i < tabScrolls.length; i++) {
             contentFrame.addView(tabScrolls[i], new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         }
@@ -316,8 +336,8 @@ public final class MainActivity extends Activity implements HotspotEngine.Listen
         navBar.setBackgroundColor(palette.card);
         navBar.setPadding(dp(12), dp(8), dp(12), dp(10));
 
-        String[] navLabels = {"总览", "设备", "隐身与设置"};
-        for (int i = 0; i < 3; i++) {
+        String[] navLabels = {"总览", "设备", "应用", "设置"};
+        for (int i = 0; i < navLabels.length; i++) {
             final int idx = i;
             TextView nb = new TextView(this);
             nb.setText(navLabels[i]);
@@ -327,7 +347,7 @@ public final class MainActivity extends Activity implements HotspotEngine.Listen
             nb.setPadding(dp(8), dp(9), dp(8), dp(9));
             nb.setOnClickListener(v -> selectTab(idx));
             LinearLayout.LayoutParams nblp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            if (i < 2) nblp.rightMargin = dp(6);
+            if (i < navLabels.length - 1) nblp.rightMargin = dp(6);
             navBar.addView(nb, nblp);
             navBtns[i] = nb;
         }
@@ -366,7 +386,8 @@ public final class MainActivity extends Activity implements HotspotEngine.Listen
 
     private void selectTab(int tab) {
         currentTab = tab;
-        for (int i = 0; i < 3; i++) {
+        if (tab == TAB_APPS) appsPage.show(); else appsPage.hide();
+        for (int i = 0; i < tabScrolls.length; i++) {
             boolean active = (i == tab);
             tabScrolls[i].setVisibility(active ? View.VISIBLE : View.GONE);
             navBtns[i].setTextColor(active ? palette.primaryInk : palette.text2);
@@ -894,6 +915,9 @@ public final class MainActivity extends Activity implements HotspotEngine.Listen
 
         LinearLayout intro = UiFactory.card(this, palette);
         intro.addView(UiFactory.title(this, "关于 kitewifi  ·  " + BuildConfig.VERSION_NAME, palette, 15));
+        TextView update = UiFactory.button(this, "手动检测更新", palette.panel, palette.stroke, palette.text, palette);
+        update.setOnClickListener(v -> updatePanel.manualCheck());
+        intro.addView(update);
         TextView help = UiFactory.muted(this, "在总览中开启热点，再点击「扫码连接」。访客可用手机相机扫码，或在 Wi-Fi 设置中选择扫码。\n\n在「设备」中查看流量、设置限速与优先级。直接开关热点需要 Root 或已连接的 Shizuku 用户服务。限速、优先级和封禁需要 Root。", palette, 13);
         help.setPadding(0, dp(8), 0, dp(12));
         help.setLineSpacing(dp(3), 1f);

@@ -7,19 +7,19 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/halfkite/kitewifi/releases/tag/v1.4.0"><img alt="版本 1.4.0" src="https://img.shields.io/badge/release-v1.4.0-079669"></a>
+  <a href="https://github.com/halfkite/kitewifi/releases/tag/v1.5.1"><img alt="版本 1.5.1" src="https://img.shields.io/badge/release-v1.5.1-079669"></a>
   <a href="https://github.com/halfkite/kitewifi/actions/workflows/build.yml"><img alt="构建状态" src="https://github.com/halfkite/kitewifi/actions/workflows/build.yml/badge.svg?branch=main"></a>
   <a href="LICENSE"><img alt="MIT 许可证" src="https://img.shields.io/badge/license-MIT-2563eb"></a>
   <a href="CHANGELOG.md">更新日志</a>
 </p>
 
-## 下载 v1.4.0
+## 下载 v1.5.1
 
 | 平台 | 下载 | 适用场景 |
 | --- | --- | --- |
-| Windows 10 / 11 x64 | [便携版 EXE](https://github.com/halfkite/kitewifi/releases/download/v1.4.0/kitewifi-1.4.0.exe) | 单文件，双击运行 |
-| Windows 10 / 11 x64 | [安装向导 EXE](https://github.com/halfkite/kitewifi/releases/download/v1.4.0/kitewifi-setup-1.4.0.exe) | 选择安装位置，创建快捷方式，可设置开机自启 |
-| Android 8.0 及以上 | [Android APK](https://github.com/halfkite/kitewifi/releases/download/v1.4.0/kitewifi-1.4.0.apk) | 在手机上开启和管理热点 |
+| Windows 10 / 11 x64 | [便携版 EXE](https://github.com/halfkite/kitewifi/releases/download/v1.5.1/kitewifi-1.5.1.exe) | 单文件，双击运行 |
+| Windows 10 / 11 x64 | [安装向导 EXE](https://github.com/halfkite/kitewifi/releases/download/v1.5.1/kitewifi-setup-1.5.1.exe) | 选择安装位置，创建快捷方式，可设置开机自启 |
+| Android 8.0 及以上 | [Android APK](https://github.com/halfkite/kitewifi/releases/download/v1.5.1/kitewifi-1.5.1.apk) | 在手机上开启和管理热点 |
 
 [查看所有版本和 SHA-256 校验值](https://github.com/halfkite/kitewifi/releases) · [扫码连接](#扫码连接) · [Android 诊断](#android-网络与权限诊断) · [校园网](#校园网自动登录) · [常见问题](#常见问题) · [源码构建](#从源码构建)
 
@@ -60,6 +60,29 @@
 </tr>
 </table>
 
+## 管理本机应用（v1.5.1）
+
+热点关闭时也能使用。Windows 打开「应用管理」，Android 打开「应用」。在列表中搜索应用，设置下载和上传上限、优先级，或点「禁用」阻止联网。「恢复」保留之前的限速值。保存规则后还要 **启用管理**，以页面中的实际运行状态为准。
+
+- 单位为 Mbps，0 表示不限。应用共享带宽分别设置上传、下载上限，独立于热点设备的带宽设置。某个方向未设置共享上限时，该方向只执行单应用限速。共享带宽不足时，P1 到 P5 按 16、8、4、2、1 的相对权重分配，空闲份额可以再分配。
+- **Windows** 需要管理员权限。按 EXE 完整路径合并多进程，已配置的应用退出后仍可编辑。程序移到新目录后需重设。规则保存在本机数据目录的 `applications.json`。最小化到托盘可继续管理，完全退出时解除管控，下次以管理员身份启动后恢复已启用的规则。受保护的系统进程、本机回环和无法确定归属的流量不参与应用限速，使用代理时请核对实际联网进程。
+- **Android 10 及以上** 无需 Root。只列出可启动、具备联网权限且使用独立 UID 的应用。先轻触应用保存规则，再授权本地 VPN。仅已设置规则的应用进入隧道，修改规则时会重连，无法识别归属的隧道连接会被拒绝。该功能占用当前用户的 VPN 通道，其他 VPN 接管时管理会停止。停止后保留规则，可再次手动启用。Android 8、9 仍可使用原热点功能。
+- 限速和流量统计覆盖可归属的 IPv4、IPv6 TCP/UDP 流量，包括局域网单播。Android 显示转发的有效载荷，Windows 统计网络包字节数，两者可能与系统账单不同。优先级不保证公网延迟或运营商侧的带宽。
+
+点应用旁的星标加入「收藏」，再点一次取消。Windows 点「设置」、Android 点应用行可编辑备注，搜索框也能按备注筛选。备注和收藏只保存在本机，单独修改它们不会新增网络规则。删除规则后仍保留这两项。Windows 使用 `app-profiles.json` 保存，应用退出后仍能找到它。
+
+在「已禁用」中可以逐个恢复联网。清空搜索框后可一次恢复全部，确认后保留原来的限速和优先级。这里列出的是保存了禁用规则的应用，实际拦截需要开启应用管理。
+
+## 检查和下载软件更新
+
+点击顶部版本号打开更新设置，也可在 Windows「程序与运行」或 Android 设置页点击「手动检测更新」。启动自动检查默认开启，每天最多一次，可关闭。
+
+「自动下载更新并提示安装」默认关闭。开启后会同时启用启动检查，发现未忽略的新正式版时自动下载 Windows 安装包或 Android APK，可能使用移动数据。缓存结果不会触发自动下载。校验通过后可选择「立即安装」或「稍后安装」。稍后可在本次运行中再打开更新面板安装。
+
+- 版本信息来自 GitHub Releases。无法连接 GitHub 时会尝试读取上次验证的版本信息，并标注缓存状态。首次检查需要能访问 GitHub API。
+- 自动下载源依次尝试 GitHub、gh-proxy.com 和 gh-proxy.org，也可指定单个来源，或输入自定义 HTTPS 镜像前缀。镜像需支持在前缀后直接拼接完整 GitHub 下载地址。可查看进度、速度和预计剩余时间，取消后可重新下载。
+- 仅接受比当前版本新的正式版，按 GitHub 提供的大小与 SHA-256 校验。Windows 手动下载可选便携版或安装版，便携版请打开下载目录并退出旧版后手动替换。Android 还会核对包名、版本和签名，确认一致后才允许调用系统安装界面。若签名不同，请保留原应用，避免卸载造成数据丢失。
+
 ## 管理接入设备
 
 查看每台设备的上下行速率，设置备注、封禁或解除封禁。给常用设备更高优先级，或单独限制大流量设备的上传和下载速度。P1 优先级最高，P5 最低。
@@ -81,7 +104,7 @@ Windows 使用 WinDivert 执行设备规则，控制热点和应用限速需要�
 
 ## Android 网络与权限诊断
 
-在「隐身与设置」打开 **网络与权限诊断**。报告可以复制或导出为 TXT，包含系统版本、网络状态、可见在线设备数量和权限状态，不包含热点名、密码、IP、MAC 或原始日志。
+在「设置」打开 **网络与权限诊断**。报告可以复制或导出为 TXT，包含系统版本、网络状态、可见在线设备数量和权限状态，不包含热点名、密码、IP、MAC 或原始日志。
 
 - **等待网页认证**　通过系统联网通知打开认证页。完成登录后，回到总览检查是否变为「外网已验证」。
 - **外网未验证**　手机已连接网络，系统尚未确认能访问互联网。手动诊断会在当前默认网络上尝试解析 `www.msftconnecttest.com`。单个域名解析成功也不能证明可以上网。
@@ -93,6 +116,8 @@ Windows 使用 WinDivert 执行设备规则，控制热点和应用限速需要�
 ## 校园网自动登录
 
 仅 Windows 支持。可以同时启用多组配置，按列表顺序匹配。热点分享码不包含校园网账号或密码。
+
+点击「浏览器登录」会用系统默认浏览器打开已确认的门户网址，不会附加已保存的账号和密码。停用自动登录的配置也可以手动打开。
 
 ![深色模式下的多组校园网配置与连接记录](docs/images/campus.png)
 
@@ -165,7 +190,9 @@ powershell -ExecutionPolicy Bypass -File native\build.ps1
 
 产物为仓库根目录下的便携单文件 `kitewifi.exe`（内嵌 Web UI、`ps\net.ps1`、`ps\tools.ps1`、`ps\health.ps1`、`ps\drivers.ps1`、`ps\DriverApi.cs`、`ttlfix.exe`、`WinDivert` 驱动与 `WebView2Loader.dll`）与安装程序 `kitewifi-setup.exe`，并归档到 `builds\`。
 
-### Android 端（需 JDK 17 与 Android SDK）
+### Android 端
+
+使用 JDK 17、Android SDK、NDK r28c 和 Go 1.27.1 或更高版本。将 Go 加入 PATH，NDK 安装在 SDK 的 `ndk/28.2.13676358` 或设置 `ANDROID_NDK_HOME`。Gradle 会为 ARM 和 x86 的 32 位、64 位架构编译本地 VPN 库。可在 `android/netstack` 运行 `go test ./...` 单独测试网络转发和带宽调度。
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File android\build.ps1
@@ -178,7 +205,9 @@ cd android
 ./gradlew testReleaseUnitTest assembleRelease
 ```
 
-Gradle 产物位于 `android/app/build/outputs/apk/release/app-release.apk`。PowerShell 构建脚本还会生成 `android/kitewifi-1.4.0.apk` 并归档到 `builds\`。
+Gradle 产物位于 `android/app/build/outputs/apk/release/app-release.apk`。PowerShell 构建脚本还会生成 `android/kitewifi-1.5.1.apk` 并归档到 `builds\`。Android 转发使用 gVisor netstack，详见[网络组件许可证](android/app/src/main/assets/network-licenses.txt)。
+
+要让 Android 发布包可连续覆盖更新，在 GitHub Actions Secrets 配置同一密钥库的 `KWIFI_KEYSTORE_BASE64`、`KWIFI_KEYSTORE_PASSWORD`、`KWIFI_KEY_ALIAS` 和 `KWIFI_KEY_PASSWORD`。本地签名改用 `KWIFI_KEYSTORE_PATH` 指定文件，其他三项使用同名环境变量。未配置密钥库时仍使用调试签名，无法保证跨机器或跨构建覆盖安装。
 
 ## 许可与使用范围
 

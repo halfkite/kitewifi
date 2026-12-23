@@ -832,7 +832,7 @@ function render(s) {
   paintDataPlane(Boolean(s.dataplane));
   const av = $('#appVer');
   if (av && s.appVersion) av.textContent = s.appVersion;
-  if (el.topVer && s.appVersion) el.topVer.textContent = s.appVersion;
+  if (el.topVer && s.appVersion && !el.topVer.classList.contains('has-update')) el.topVer.textContent = s.appVersion;
   if (el.permState) el.permState.textContent = s.admin ? '管理员' : '普通用户';
   if (el.ttlTag) {
     el.ttlTag.textContent = ttlState === 'active' ? '运行中' : ttlState === 'ready' ? '已就绪' : '未安装';
@@ -1248,6 +1248,7 @@ let nicsLoaded = false;
 
 const viewMap = {
   hotspot: $('#viewHotspot'),
+  apps: $('#viewApps'),
   campus: $('#viewCampus'),
   drivers: $('#viewDrivers'),
   diagnose: $('#viewDiagnose'),
@@ -1255,6 +1256,7 @@ const viewMap = {
 
 function switchView(name) {
   currentView = name;
+  if (name === 'apps') refreshApps();
   for (const [k, pane] of Object.entries(viewMap)) {
     if (pane) pane.hidden = k !== name;
   }
@@ -1929,7 +1931,7 @@ function renderCampus(data) {
     const run = cmd => campusSend(cmd, { id: p.id });
     if (i) button('上移', () => run('up'));
     button('测试连接', () => run('test'));
-    if (p.enabled && p.url) button('立即登录', () => run('login'));
+    if (p.url) button('浏览器登录', () => run('login'));
     button(!p.url && p.id === data.current && data.discovered ? '确认门户' : '编辑', () => editCampus(p));
     button('复制', () => editCampus({ ...p, id: '', enabled: 0, name: p.name.slice(0, 36) + ' 副本' }));
     button('删除', () => {
@@ -2036,3 +2038,321 @@ $('#campusForm').onsubmit = event => {
     enabled: Number($('#cEnabled').checked),
   });
 };
+
+// Local programs share a rule by full executable path, never by a transient PID.
+let appsData, editingApp, appsPending = false, appsDirty = false;
+const appKey = path => path.toLowerCase();
+const appIcons = new Map();
+const visibleIcons = new IntersectionObserver(entries => {
+  for (const entry of entries) {
+    if (!entry.isIntersecting) continue;
+    const box=entry.target, path=box.dataset.path;
+    visibleIcons.unobserve(box);
+    if (!appIcons.has(path)) {
+      appIcons.set(path,fetch('/api/app-icon',{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({pid:Number(box.dataset.pid)})}).then(r=>r.arrayBuffer()).catch(()=>null));
+    }
+    appIcons.get(path).then(bytes=>{
+      if (bytes?.byteLength!==24*24*4 || !box.isConnected) return;
+      const canvas=document.createElement('canvas');
+      canvas.width=canvas.height=24;
+      canvas.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(bytes),24),0,0);
+      box.replaceChildren(canvas);
+    });
+  }
+});
+let appsFilter='all';
+const appFilters={
+  all:()=>true, favorites:a=>a.favorite, blocked:a=>a.block,
+  rules:a=>a.saved, live:a=>a.rx+a.tx>0,
+};
+for(const item of document.querySelectorAll('#appsFilter [data-filter]')){
+  item.dataset.label=item.textContent;
+  item.onclick=()=>{appsFilter=item.dataset.filter;drawApps();};
+}
+$('#restoreApps').onclick=()=>{
+  const {rules,revision}=appsData.policy;
+  const count=rules.filter(r=>r.block).length;
+  if(count && confirm('恢复全部 '+count+' 个已禁用应用的联网权限？限速和优先级会保留。'))
+    refreshApps({action:'restoreAll',revision});
+};
+function setProfile(a,note,favorite) {
+  return refreshApps({action:'profile',pid:a.pid,path:a.path,note:note||'',favorite:Number(!!favorite)});
+}
+function drawApps() {
+  if (!appsData) return;
+  const {policy, processes, traffic, admin, fresh, errorCode, unknown, dropped} = appsData;
+  const byPath = new Map();
+  function get(path) {
+    const key = appKey(path);
+    if (!byPath.has(key)) byPath.set(key, {path,name:path.split('\\').pop(),count:0,
+      up:0,down:0,priority:3,block:0,total:0,rx:0,tx:0});
+    return byPath.get(key);
+  }
+  for (const p of processes) {const row=get(p.path);row.pid=p.pid;row.count++;}
+  for (const r of policy.rules) Object.assign(get(r.path), r, {saved:true});
+  for (const item of appsData.profiles||[]) Object.assign(get(item.path),item);
+  for (const t of traffic) Object.assign(get(t.path), {tx:t.up,rx:t.down,total:t.total});
+  const sort=$('#appsSort').value,q=appKey($('#appsSearch').value.trim());
+  const known=[...byPath.values()].filter(a => a.count || a.saved || a.note || a.favorite);
+  const matches=known.filter(a => appKey(a.path+' '+(a.note||'')).includes(q));
+  for(const item of document.querySelectorAll('#appsFilter [data-filter]')){
+    const key=item.dataset.filter;
+    item.setAttribute('aria-pressed',String(key===appsFilter));
+    item.textContent=item.dataset.label+' '+matches.filter(appFilters[key]).length;
+  }
+  const rows=matches.filter(appFilters[appsFilter]);
+  $('#restoreApps').hidden=!admin || appsFilter!=='blocked' || !rows.length || !!q;
+  rows.sort((a,b) => (sort==='total'? b.total-a.total:sort==='speed'?b.rx+b.tx-a.rx-a.tx:0) ||
+    a.name.localeCompare(b.name));
+  $('#appsCount').textContent=rows.length;
+  $('#appsOn').checked=!!policy.enabled;
+  $('#appsOn').disabled=!admin;
+  if (!appsDirty) {$('#poolDown').value=policy.down;$('#poolUp').value=policy.up;}
+  for (const input of $('#appsPool').elements) input.disabled=!admin;
+  const state=$('#appsState');
+  state.classList.toggle('live',!!(admin && policy.enabled && fresh && !errorCode));
+  state.textContent=!admin?'可编辑备注和收藏 · 网络管控需要管理员权限':!policy.enabled?'管理已关闭 · 规则已保留':
+    !fresh?'正在等待引擎确认 · 若持续无响应，请检查 WinDivert 驱动':
+    errorCode?'部分规则可能未生效 · 系统错误 '+errorCode:'管理中 · '+policy.rules.length+' 条规则';
+  const box=$('#appsRows');
+  visibleIcons.disconnect();
+  const fragment=document.createDocumentFragment();
+  for (const a of rows) {
+    const row=document.createElement('div');
+    row.className='apps-grid';
+    row.innerHTML='<div class="app-id"><b></b><span><strong></strong><small></small></span></div>'+
+      '<div><span style="color:var(--down)"></span><small style="color:var(--up)"></small></div>'+
+      '<span></span><span></span><div class="app-line"><button class="ghost-btn">设置</button><button class="ghost-btn"></button></div>';
+    row.title=a.path;
+    row.querySelector('b').textContent=a.name[0].toUpperCase();
+    if (a.pid) {
+      const icon=row.querySelector('b');
+      icon.dataset.path=a.path;icon.dataset.pid=a.pid;
+      visibleIcons.observe(icon);
+    }
+    const star=document.createElement('button');
+    star.className='app-star';star.textContent=a.favorite?'★':'☆';
+    star.title=a.favorite?'取消收藏':'添加收藏';
+    star.setAttribute('aria-label',star.title+' '+a.name);
+    star.setAttribute('aria-pressed',String(!!a.favorite));
+    star.onclick=()=>setProfile(a,a.note,!a.favorite);
+    row.firstChild.prepend(star);
+    row.querySelector('strong').textContent=a.note?a.note+' · '+a.name:a.name;
+    row.title=(a.note?a.note+'\n':'')+a.path;
+    row.querySelector('small').textContent=(a.count?a.count+' 个进程':'未运行')+' · '+fmtRate(a.total).replace('/s','');
+    row.children[1].firstChild.textContent='↓ '+fmtRate(a.rx);
+    row.children[1].lastChild.textContent='↑ '+fmtRate(a.tx);
+    row.children[2].textContent=(a.down||'不限')+' / '+(a.up||'不限');
+    row.children[3].textContent='P'+a.priority;
+    const [edit,block]=row.querySelectorAll('.ghost-btn');
+    block.disabled=!admin;
+    block.textContent=a.block?'恢复联网':'禁用';
+    block.classList.toggle('restore-app',!!a.block);
+    block.classList.toggle('danger-ghost',!a.block);
+    block.title=a.block?'允许联网':'禁止联网（包括局域网）';
+    block.onclick=()=>refreshApps({...a,action:'rule',block:a.block?0:1});
+    edit.onclick=()=>{
+      editingApp=a;
+      $('#appName').textContent=a.name;
+      $('#appMemo').value=a.note||'';
+      for(const id of ['#appDown','#appUp','#appPriority','#appClear']) $(id).disabled=!admin;
+      $('#appPath').textContent=a.path;
+      $('#appClear').hidden=!a.saved;
+      $('#appDown').value=a.down;$('#appUp').value=a.up;$('#appPriority').value=a.priority;
+      $('#appEdit').showModal();
+    };
+    fragment.append(row);
+  }
+  if (!rows.length) fragment.append('没有符合条件的应用');
+  box.replaceChildren(fragment);
+  $('#appsNote').textContent='系统关键进程不参与管理。未识别流量 '+fmtRate(unknown).replace('/s','')+
+    ' · 队列丢包 '+dropped+' · 本机代理流量可能归到代理进程。';
+}
+async function refreshApps(body={}) {
+  if (appsPending) {
+    if(body.action) {await appsPending;return refreshApps(body);}
+    return;
+  }
+  appsPending=(async()=>{
+    try {
+      const result=await api('/api/apps',{method:'POST',body:JSON.stringify(body)});
+      if(!result.ok || !result.policy) throw Error(result.error||'应用管理服务不可用');
+      appsData=result;
+      if(body.action==='settings') appsDirty=false;
+      drawApps();
+      if(body.action==='profile') toast('应用信息已保存');
+      else if(body.action) toast(result.policy.enabled?'已保存，正在核对执行状态':'已保存 · 启用管理后执行');
+      return true;
+    } catch(e) {
+      $('#appsState').classList.remove('live');
+      $('#appsState').textContent=e.message;
+      if(body.action) toast(e.message,true);
+      return false;
+    }
+  })();
+  try {return await appsPending;} finally {appsPending=false;}
+}
+function savePool(enabled) {
+  if (!$('#appsPool').reportValidity()) return drawApps();
+  return refreshApps({action:'settings',enabled:Number(enabled),down:+$('#poolDown').value,up:+$('#poolUp').value});
+}
+$('#appsPool').oninput=()=>{appsDirty=true;};
+$('#appsPool').onsubmit=e=>{e.preventDefault();savePool($('#appsOn').checked);};
+$('#appsOn').onchange=e=>savePool(e.target.checked);
+$('#appCancel').onclick=()=>$('#appEdit').close();
+$('#appClear').onclick=async()=>{
+  if(await refreshApps({...editingApp,action:'delete'})) $('#appEdit').close();
+};
+$('#appForm').onsubmit=async e=>{
+  e.preventDefault();
+  const a=editingApp,note=$('#appMemo').value.trim();
+  const down=+$('#appDown').value,up=+$('#appUp').value,priority=+$('#appPriority').value;
+  const memoChanged=note!==(a.note||'');
+  const ruleChanged=down!==a.down || up!==a.up || priority!==a.priority;
+  // Save rules before clearing the last profile of a stopped application.
+  if(appsData.admin && (ruleChanged || (!memoChanged && !a.saved)) &&
+      !await refreshApps({action:'rule',path:a.path,pid:a.pid,down,up,priority,block:a.block})) return;
+  if(memoChanged && !await setProfile(a,note,a.favorite)) return;
+  $('#appEdit').close();
+};
+for(const id of ['#appsSearch','#appsSort']) $(id).oninput=drawApps;
+setInterval(()=>{if(currentView==='apps' && !document.hidden && !$('#appEdit').open) refreshApps();},1500);
+
+// The native updater owns the network job, even after this dialog is closed.
+(() => {
+  const dialog=$('#updateDialog'),auto=$('#updateAuto'),kind=$('#updateKind');
+  const source=$('#updateSource'),mirror=$('#updateMirror'),badge=$('#topVer');
+  const automatic=$('#updateAutomatic'),prompt=$('#installPrompt');
+  automatic.checked=localStorage.getItem('autoDownload')==='on';
+  automatic.onchange=()=>{
+    localStorage.setItem('autoDownload',automatic.checked?'on':'off');
+    if(automatic.checked){auto.checked=true;auto.onchange();}
+  };
+  let current, timer, sequence=0, chosen=false;
+  const bytes=n=>fmtRate(n).replace('/s','');
+  auto.checked=localStorage.getItem('updateAuto')!=='off';
+  auto.onchange=()=>localStorage.setItem('updateAuto',auto.checked?'on':'off');
+  source.value=localStorage.getItem('updateSource')||'0';
+  mirror.value=localStorage.getItem('updateMirror')||'';
+  mirror.hidden=source.value!=='4';
+  function draw(s) {
+    const busy=['checking','downloading'].includes(s.phase);
+    const active=s.phase==='downloading',done=s.phase==='ready';
+    const ignored=s.latest===localStorage.getItem('ignoredVersion');
+    const notify=s.newer && !ignored;
+    badge.classList.toggle('has-update',notify);
+    badge.textContent=s.current+(notify?' ↑':'');
+    badge.title=notify?'发现新版本 '+s.latest:'检查软件更新';
+    $('#updateVersion').textContent='当前 v'+s.current+(s.latest?'  ·  正式版 v'+s.latest:'');
+    const status=s.phase==='checking'?'正在查询 GitHub…':s.phase==='idle'?'点击检查更新获取最新正式版。':
+      s.phase==='checked'?(s.newer?'发现新版本':s.latest===s.current?'已是最新版本':'当前版本高于已发布的正式版'):s.message;
+    $('#updateStatus').textContent=(s.cached?'正在使用上次验证的版本信息 · ':'')+status;
+    $('#updateAvailable').hidden=!s.newer;
+    $('#updateCheck').disabled=busy;
+    $('#updateCancel').hidden=!busy;
+    $('#updateCancel').textContent=active?'取消下载':'取消检查';
+    if (!s.newer) return;
+    if(!chosen) kind.value=s.files[1].size && (s.installed || !s.files[0].size)?'1':'0';
+    if(active || done) kind.value=s.files[1].name===s.file?'1':'0';
+    for(const opt of kind.options) opt.disabled=!s.files[+opt.value].size;
+    if (!s.files[+kind.value].size) kind.value=s.files[0].size?'0':'1';
+    const pkg=s.files[+kind.value];
+    $('#updateFilename').textContent=pkg.name+' · '+bytes(pkg.size);
+    $('#releaseNotes').textContent=s.notes||'此版本没有提供更新说明。';
+    $('#updateIgnore').textContent=ignored?'恢复提醒':'忽略此版本';
+    $('#updateIgnore').disabled=busy;
+    kind.disabled=source.disabled=mirror.disabled=busy;
+    $('#updateDownload').hidden=busy||done;
+    $('#updateDownload').textContent=s.phase==='error'?'重试下载':'下载更新';
+    $('#updateProgress').hidden=!active;
+    $('#updateProgress').value=s.total?s.bytes*100/s.total:0;
+    $('#updateFolder').hidden=!done;
+    $('#updateInstall').hidden=!done || kind.value!=='1';
+    $('#updateTransfer').textContent=active?(s.source+'  '+bytes(s.bytes)+' / '+bytes(s.total)+'  '+
+      fmtRate(s.speed)+(s.speed?'  约剩 '+Math.ceil((s.total-s.bytes)/s.speed)+' 秒':'')):
+      done?'请在目录中手动运行 '+s.file+'。更新前请先退出旧版本。':'';
+    if(done)kind.disabled=source.disabled=mirror.disabled=true;
+  }
+  let checking=false;
+  function promptIfReady(){
+    if(current?.phase!=='ready' || document.hidden || prompt.open ||
+        localStorage.getItem('pendingInstall')!==current.file)return;
+    localStorage.removeItem('pendingInstall');
+    $('#installMessage').textContent='v'+current.latest+' 已通过校验。安装可能关闭当前程序，是否现在启动安装？';
+    prompt.showModal();
+  }
+  document.addEventListener('visibilitychange',promptIfReady);
+  $('#installLater').onclick=()=>prompt.close();
+  $('#installNow').onclick=()=>{prompt.close();request('install',{version:current.latest});};
+  $('#updateInstall').onclick=()=>request('install',{version:current.latest});
+  async function request(action,extra={}) {
+    if(action==='check')checking=true;
+    if(action==='cancel')checking=false;
+    clearTimeout(timer);
+    const id=++sequence;
+    try{
+      const s=await api('/api/updates',{method:'POST',body:JSON.stringify({action,...extra})});
+      if(id!==sequence)return;
+      if(!s.ok || !s.phase)throw Error(s.error||'更新服务不可用');
+      current=s;
+      draw(s);
+      if(['checking','downloading'].includes(s.phase))timer=setTimeout(()=>request('status'),500);
+      if(action==='check')localStorage.setItem('lastUpdateCheck',Date.now());
+      if(checking && s.phase!=='checking'){
+        checking=false;
+        if(s.phase==='checked' && automatic.checked && s.newer && !s.cached &&
+            s.latest!==localStorage.getItem('ignoredVersion') && s.files[1].size){
+          localStorage.setItem('pendingInstall',s.files[1].name);
+          return request('download',{version:s.latest,kind:1,source:+source.value,mirror:mirror.value.trim()});
+        }
+      }
+      if(['error','canceled','idle'].includes(s.phase))localStorage.removeItem('pendingInstall');
+      promptIfReady();
+    }catch(e){
+      if(id===sequence){
+        checking=false;
+        if(action==='download')localStorage.removeItem('pendingInstall');
+        $('#updateStatus').textContent=e.message;
+        $('#updateCheck').disabled=false;
+        if(dialog.open)toast(e.message,true);
+      }
+    }
+  }
+  function open(check) {
+    if (!dialog.open)dialog.showModal();
+    if(current)draw(current);
+    request(check && (!current || !['ready','downloading','checking','checked'].includes(current.phase))?'check':'status');
+  }
+  $('#updatesOpen').onclick=()=>{
+    if(!dialog.open)dialog.showModal();
+    request(['ready','downloading','checking'].includes(current?.phase)?'status':'check');
+  };
+  badge.onclick=()=>open(true);
+  $('#updateClose').onclick=()=>dialog.close();
+  $('#updateCheck').onclick=()=>request('check');
+  $('#updateCancel').onclick=()=>request('cancel');
+  $('#updateFolder').onclick=()=>request('folder');
+  $('#updateIgnore').onclick=()=>{
+    if(current.latest===localStorage.getItem('ignoredVersion'))localStorage.removeItem('ignoredVersion');
+    else localStorage.setItem('ignoredVersion',current.latest);
+    draw(current);
+  };
+  kind.onchange=()=>{chosen=true;draw(current);};
+  source.onchange=()=>{
+    mirror.hidden=source.value!=='4';
+    localStorage.setItem('updateSource',source.value);
+  };
+  $('#updateDownload').onclick=()=>{
+    const prefix=mirror.value.trim();
+    if(source.value==='4'){
+      if(!/^https:\/\/[a-z0-9.-]+(?::\d+)?(?:\/[\w.~/-]*)?$/i.test(prefix))return toast('请输入 HTTPS 镜像前缀',true);
+      localStorage.setItem('updateMirror',prefix);
+    }
+    request('download',{version:current.latest,kind:+kind.value,source:+source.value,mirror:prefix});
+  };
+  const due=Date.now()-Number(localStorage.getItem('lastUpdateCheck')||0)>86400000;
+  request('status').then(()=>{
+    if(current?.phase==='idle' && auto.checked && due)request('check');
+  });
+})();

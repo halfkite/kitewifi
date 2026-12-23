@@ -8,6 +8,7 @@
 #include <wlanapi.h>
 #include <winhttp.h>
 #include <wincred.h>
+#include <shellapi.h>
 #include <algorithm>
 #include <mutex>
 #include <set>
@@ -350,7 +351,7 @@ struct State {
     Profiles profiles;
     Network net;
     std::set<string> paused;
-    string current,status="等待网络",discovered,manual,test;
+    string current,status="等待网络",discovered,test;
     std::vector<string> logs;
     bool broken=false, boot=false;
     unsigned revision=0;
@@ -450,7 +451,7 @@ static DWORD WINAPI monitor(void*) {
         }
         Profiles list;
         unsigned rev;
-        string manual,test;
+        string test;
         bool boot;
         {
             Lock lock(s.mutex);
@@ -462,7 +463,7 @@ static DWORD WINAPI monitor(void*) {
             lastRev=rev;
             if (now>=next) {
                 ResetEvent(s.wake);
-                list=s.profiles; manual.swap(s.manual); test.swap(s.test);
+                list=s.profiles; test.swap(s.test);
             }
             boot=s.boot;
         }
@@ -481,7 +482,6 @@ static DWORD WINAPI monitor(void*) {
         bool detected=false,probed=false,ok=false;
         for (auto& p:list) {
             if (!test.empty() && p.id!=test) continue;
-            if (!manual.empty() && p.id!=manual) continue;
             if (!p.enabled && test.empty()) continue;
             enabled=true;
             if (!p.ssid.empty() && p.ssid!=net.ssid) continue;
@@ -521,7 +521,7 @@ static DWORD WINAPI monitor(void*) {
             if (!cached && !p.url.empty()) {
                 m=match(p,redirect);
                 if (m.kind.empty()) {
-                    if (p.ssid.empty() && manual.empty() && test.empty()) {
+                    if (p.ssid.empty() && test.empty()) {
                         next=std::min<ULONGLONG>(next,GetTickCount64()+p.retry*1000ULL);
                         continue;
                     }
@@ -597,7 +597,7 @@ static DWORD WINAPI monitor(void*) {
         if (!c.valid()) { next=0; continue; }
         if (!matched) {
             active.clear(); wasOnline=false;
-            c.report(test.empty()?manual:test,!enabled?"暂无启用的配置":
+            c.report(test,!enabled?"暂无启用的配置":
                 net.wifi && net.ssid.empty()?"无法读取 Wi-Fi 名称，请检查系统位置权限":"当前网络未匹配");
         }
         if (boot && test.empty()) {
@@ -615,13 +615,9 @@ static string edit(State& s,const string& cmd,const string& json) {
     Profiles list=s.profiles;
     auto it=std::find_if(list.begin(),list.end(),[&](const Profile& p){return p.id==id;});
     if (it==list.end() && cmd!="save") return "配置不存在";
-    s.test.clear(); s.manual.clear();
-    if (cmd=="login" || cmd=="test") {
-        if (cmd=="login") {
-            if (!it->enabled) return "请先启用此配置";
-            s.manual=id;
-            s.paused.erase(id);
-        } else s.test=id;
+    s.test.clear();
+    if (cmd=="test") {
+        s.test=id;
         reportLocked(s,id,"正在检测当前网络");
         return {};
     }
@@ -672,7 +668,18 @@ static wstring message(const wstring& input) {
     Lock lock(s.mutex);
     string json=utf8(input);
     string cmd=field(json,"cmd"), error;
-    if (cmd=="refresh") {
+    if (cmd=="login" && !s.broken) {
+        const auto id=field(json,"id");
+        auto it=std::find_if(s.profiles.begin(),s.profiles.end(),[&](const Profile& p){return p.id==id;});
+        if(it==s.profiles.end()) error="配置不存在";
+        else {
+            Url portal(it->url);
+            if(portal.origin.empty() || portal.path.find('"')!=string::npos) error="请先确认校园网认证网址";
+            else if((INT_PTR)ShellExecuteW(nullptr,L"open",wide(portal.origin+portal.path).c_str(),
+                                         nullptr,nullptr,SW_SHOWNORMAL)<=32)
+                error="无法打开认证页，请检查系统默认浏览器设置";
+        }
+    } else if (cmd=="refresh") {
         s.net=network();
     } else if (cmd!="state") {
         error=edit(s,cmd,json);

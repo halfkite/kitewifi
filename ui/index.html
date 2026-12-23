@@ -20,12 +20,13 @@
         </svg>
       </span>
       <button type="button" class="brand-name" id="aboutOpen" title="关于 kitewifi 和使用指南" aria-label="关于 kitewifi">kitewifi</button>
-      <span id="topVer" class="badge badge-mono">1.4.0</span>
+      <button id="topVer" class="badge badge-mono" title="检查软件更新">1.5.1</button>
       <span id="dpBadge" class="badge" hidden>数据面</span>
     </div>
 
     <nav class="top-nav" role="tablist" aria-label="功能导航">
       <button class="top-nav-btn active" type="button" data-view="hotspot" role="tab" aria-selected="true">热点控制台</button>
+      <button class="top-nav-btn" type="button" data-view="apps" role="tab" aria-selected="false">应用管理</button>
       <button class="top-nav-btn" type="button" data-view="campus" role="tab" aria-selected="false">校园网</button>
       <button class="top-nav-btn" type="button" data-view="drivers" role="tab" aria-selected="false">网卡与驱动</button>
       <button class="top-nav-btn" type="button" data-view="diagnose" role="tab" aria-selected="false">网络诊断</button>
@@ -191,6 +192,7 @@
       <section class="card">
         <div class="card-head">
           <h2>程序与运行</h2>
+          <button type="button" id="updatesOpen" class="ghost-btn">手动检测更新</button>
           <span id="autostartBadge" class="badge badge-soft">未启用</span>
         </div>
 
@@ -293,7 +295,47 @@
   </section>
   </div>
 
-  <!-- 网卡检测与驱动管理 -->
+<div class="view-pane" id="viewApps" hidden>
+  <section class="card">
+    <div class="card-head">
+      <h2>本机应用 <span class="count" id="appsCount">0</span></h2>
+      <label class="app-line">启用管理 <input id="appsOn" class="switch" type="checkbox" disabled></label>
+    </div>
+    <div id="appsState" role="status">正在读取…</div>
+    <form class="app-line app-pool" id="appsPool">
+      <strong>应用共享带宽</strong>
+      <label>下载 <input id="poolDown" type="number" min="0" max="100000" step="0.001" required></label>
+      <label>上传 <input id="poolUp" type="number" min="0" max="100000" step="0.001" required></label>
+      <span>Mbps</span><button class="ghost-btn">保存</button>
+    </form>
+    <div class="muted small">0 表示不限。设置共享上限后，带宽不足时按 P1 至 P5 分配，P1 最高。同路径进程共用规则。完全退出后解除管控。</div>
+  </section>
+  <section class="card">
+    <div class="app-line">
+      <input type="search" id="appsSearch" placeholder="搜索应用、路径或备注" aria-label="搜索应用、路径或备注">
+      <select id="appsSort" aria-label="排序"><option value="speed">按实时网速</option><option value="total">按累计流量</option><option value="name">按名称</option></select>
+    </div>
+    <div class="app-line app-filters" id="appsFilter" role="group" aria-label="筛选应用">
+      <button data-filter="all">全部应用</button><button data-filter="favorites">收藏</button>
+      <button data-filter="blocked">已禁用</button><button data-filter="rules">已设规则</button>
+      <button data-filter="live">正在传输</button>
+      <button id="restoreApps" hidden>全部恢复联网</button>
+    </div>
+    <div class="apps-grid muted small"><span>名称 · 本次流量</span><span>下载 / 上传</span><span>限速 ↓ / ↑ Mbps</span><span>优先级</span><span>操作</span></div>
+    <div id="appsRows"></div>
+    <div class="muted small" id="appsNote"></div>
+  </section>
+</div>
+<dialog class="dialog" id="appEdit">
+  <form id="appForm">
+    <div class="dialog-head"><h2 id="appName"></h2><p id="appPath"></p></div>
+    <label>应用备注<input id="appMemo" maxlength="120" placeholder="可选，支持搜索"></label>
+    <label>下载上限（Mbps）<input type="number" min="0" max="100000" step="0.001" id="appDown" required></label>
+    <label>上传上限（Mbps）<input type="number" min="0" max="100000" step="0.001" id="appUp" required></label>
+    <label>带宽优先级<select id="appPriority"><option value="1">P1 · 最高</option><option value="2">P2 · 较高</option><option value="3">P3 · 正常</option><option value="4">P4 · 较低</option><option value="5">P5 · 最低</option></select></label>
+    <div class="dialog-actions"><button type="button" id="appClear" class="ghost-btn danger-ghost">删除规则</button><button type="button" class="ghost-btn" id="appCancel">取消</button><button class="btn btn-primary">保存</button></div>
+  </form>
+</dialog>
 <div class="view-pane" id="viewCampus" hidden>
   <section class="card">
     <div class="card-head">
@@ -609,9 +651,49 @@
   </div>
 </dialog>
 
+<dialog id="updateDialog" class="dialog dialog-wide" aria-labelledby="updateTitle">
+  <div class="share-title">
+    <h2 id="updateTitle">软件更新</h2>
+    <button type="button" class="icon-btn" id="updateClose" aria-label="关闭">×</button>
+  </div>
+  <div class="app-line">
+    <strong id="updateVersion"></strong>
+    <button class="ghost-btn" id="updateCheck">检查更新</button>
+  </div>
+  <p id="updateStatus" role="status"></p>
+  <div id="updateAvailable" hidden>
+    <details open><summary>更新内容</summary><div id="releaseNotes"></div></details>
+    <label class="update-field">Windows 版本<select id="updateKind"><option value="0">便携版</option><option value="1">安装版</option></select></label>
+    <label class="update-field">下载源<select id="updateSource">
+      <option value="0">自动切换（GitHub 优先）</option><option value="1">GitHub 官方</option>
+      <option value="2">gh-proxy.com</option><option value="3">gh-proxy.org</option><option value="4">自定义 HTTPS 镜像</option>
+    </select></label>
+    <input id="updateMirror" type="url" maxlength="512" placeholder="https://镜像域名/" aria-label="自定义镜像前缀" hidden>
+    <p id="updateFilename" class="muted small"></p>
+    <progress id="updateProgress" max="100" value="0" hidden></progress>
+    <div id="updateTransfer" class="small"></div>
+    <div class="dialog-actions">
+      <button class="ghost-btn" id="updateIgnore">忽略此版本</button>
+      <button class="btn btn-primary" id="updateDownload">下载更新</button>
+      <button class="btn btn-primary" id="updateFolder" hidden>打开下载目录</button>
+      <button class="btn btn-primary" id="updateInstall" hidden>立即安装</button>
+    </div>
+  </div>
+  <button class="ghost-btn" id="updateCancel" hidden>取消</button>
+  <label class="switch-row"><span class="switch-copy"><b>启动时自动检查</b><small>每天最多自动检查一次。</small></span><input class="switch" type="checkbox" id="updateAuto"></label>
+  <label class="switch-row"><span class="switch-copy"><b>自动下载更新并提示安装</b><small>发现新版后自动下载安装包，经你确认后启动安装。</small></span><input class="switch" type="checkbox" id="updateAutomatic"></label>
+</dialog>
+<dialog id="installPrompt" class="dialog">
+  <h2>更新已就绪</h2>
+  <p id="installMessage"></p>
+  <div class="app-line">
+    <button id="installLater" class="ghost-btn">稍后安装</button>
+    <button id="installNow" class="btn btn-primary">立即安装</button>
+  </div>
+</dialog>
 <dialog id="aboutDialog" class="dialog about-sheet" aria-labelledby="aboutTitle">
   <div class="share-title">
-    <h2 id="aboutTitle">kitewifi <small>v1.4.0</small></h2>
+    <h2 id="aboutTitle">kitewifi <small>v1.5.1</small></h2>
     <button type="button" class="icon-btn" id="aboutClose" aria-label="关闭">×</button>
   </div>
   <p class="about-lead">在电脑上共享网络，管理接入热点的设备。</p>
@@ -620,6 +702,7 @@
     <div><b>02</b><p><strong>管理设备</strong>在已连接设备中查看实时流量，给每台设备设置带宽上限和优先级。</p></div>
     <div><b>03</b><p><strong>登录校园网</strong>按 Wi-Fi 名称或网址匹配配置，验证可以上网后再开热点。</p></div>
     <div><b>04</b><p><strong>排查连接问题</strong>先在「网络诊断」选择上行网卡。需要切换驱动时，在「网卡与驱动」中检查版本与备份。</p></div>
+    <div><b>05</b><p><strong>管理应用</strong>以管理员身份启用应用管理，按程序指定限速或禁用联网。设置应用共享带宽后，P1 优先级最高。</p></div>
   </div>
   <p class="hint">二维码在本机生成，校园网账号和密码不会写入二维码。</p>
   <details><summary>二维码引擎 · Project Nayuki / MIT</summary><pre id="qrLicense">QR Code generator library (TypeScript)

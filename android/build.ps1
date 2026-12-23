@@ -16,6 +16,10 @@ param(
 $ErrorActionPreference = 'Stop'
 $androidDir = $PSScriptRoot
 $root = Split-Path $androidDir -Parent
+if (-not (Get-Command go -ErrorAction SilentlyContinue) -and (Test-Path 'D:\toolchains\go\bin\go.exe')) {
+  $env:GOROOT = 'D:\toolchains\go'
+  $env:Path = "$env:GOROOT\bin;$env:Path"
+}
 
 $vf = Join-Path $root 'VERSION'
 $displayVersion = if (Test-Path $vf) { (Get-Content $vf -Raw).Trim() } else { '1.1.0' }

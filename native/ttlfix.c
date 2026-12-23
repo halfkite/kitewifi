@@ -32,6 +32,8 @@
 #include <stdint.h>
 
 #include "windivert.h"
+void apps_start(HANDLE handle,DWORD parent);
+int apps_consume(unsigned char *packet,UINT len,WINDIVERT_ADDRESS *addr);
 
 #define MAXBUF        0xFFFF
 #define MAX_CLIENTS   64
@@ -546,7 +548,8 @@ int main(int argc, char **argv)
 {
     const char *config_path = NULL;
     const char *stats_path = NULL;
-    const char *filter = "ip and not loopback";
+    const char *filter = "(ip or (ipv6 and (tcp or udp))) and not loopback";
+    DWORD parent = 0;
     int probe = 0;
     int selftest_only = 0;
 
@@ -554,6 +557,7 @@ int main(int argc, char **argv)
         if (strcmp(argv[i], "--config") == 0 && i + 1 < argc) config_path = argv[++i];
         else if (strcmp(argv[i], "--stats") == 0 && i + 1 < argc) stats_path = argv[++i];
         else if (strcmp(argv[i], "--filter") == 0 && i + 1 < argc) filter = argv[++i];
+        else if (strcmp(argv[i], "--parent") == 0 && i+1<argc) parent=(DWORD)strtoul(argv[++i],NULL,10);
         else if (strcmp(argv[i], "--probe") == 0) probe = 1;
         else if (strcmp(argv[i], "--selftest") == 0) selftest_only = 1;
     }
@@ -582,6 +586,7 @@ int main(int argc, char **argv)
 
     WinDivertSetParam(wd, WINDIVERT_PARAM_QUEUE_LENGTH, 8192);
     WinDivertSetParam(wd, WINDIVERT_PARAM_QUEUE_TIME, 2000);
+    apps_start(wd,parent);
 
     unsigned char packet[MAXBUF];
     UINT packet_len = 0;
@@ -602,6 +607,7 @@ int main(int argc, char **argv)
 
         g_packets++;
         int keep = 1;
+        int local = 1;
 
         /* MAC first: covers IPv4, IPv6 and anything else the client sends or
            receives, and survives a DHCP address change */
@@ -650,6 +656,7 @@ int main(int argc, char **argv)
                     g_dropped++;
                     c->drops++;
                 } else if (c) {
+                    local = 0;
                     prio = c->prio;
                     if (!account(c, upload, packet_len)) {
                         keep = 0;
@@ -677,6 +684,7 @@ int main(int argc, char **argv)
             }
         }
 
+        if (keep && local && apps_consume(packet,packet_len,&addr)) keep=0;
         if (keep) {
             UINT send_len = 0;
             if (!WinDivertSend(wd, packet, packet_len, &send_len, &addr)) {

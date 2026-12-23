@@ -51,9 +51,11 @@ $exePath = Join-Path $root 'kitewifi.exe'
 $setupExePath = Join-Path $root 'kitewifi-setup.exe'
 Push-Location $PSScriptRoot
 try {
-  if ($RebuildHelper -or -not (Test-Path (Join-Path $PSScriptRoot 'win\ttlfix.exe'))) {
+  if ($RebuildHelper -or (Get-ChildItem ttlfix.c,app_*.h,app_engine.cpp | Where-Object { !(Test-Path win\ttlfix.exe) -or $_.LastWriteTime -gt (Get-Item win\ttlfix.exe).LastWriteTime })) {
     Write-Host '==> ttlfix.exe'
-    zig cc -target x86_64-windows-gnu -O2 -Wall -I include -o win\ttlfix.exe ttlfix.c win\WinDivert.lib
+    zig cc -target x86_64-windows-gnu -O2 -Wall -I include -c ttlfix.c -o ttlfix.o
+    if ($LASTEXITCODE -ne 0) { throw "ttlfix compile failed" }
+    zig c++ -target x86_64-windows-gnu -std=c++17 -O2 -Wall -I include -o win\ttlfix.exe ttlfix.o app_engine.cpp win\WinDivert.lib -liphlpapi -lws2_32 -lfwpuclnt
     if ($LASTEXITCODE -ne 0) { throw "ttlfix build failed (exit $LASTEXITCODE)" }
   }
 
@@ -81,10 +83,13 @@ try {
   zig c++ -target x86_64-windows-gnu -std=c++17 -O2 -Wall -c campus.cpp -o campus.o
   if ($LASTEXITCODE -ne 0) { throw "campus.cpp compile failed (exit $LASTEXITCODE)" }
 
+  zig c++ -target x86_64-windows-gnu -std=c++17 -O2 -Wall -c updates.cpp -o updates.o
+  if ($LASTEXITCODE -ne 0) { throw "updates.cpp compile failed (exit $LASTEXITCODE)" }
+
   zig c++ -target x86_64-windows-gnu -O2 -Wno-nullability-completeness -I wv2shim -c kgwebview.cpp -o kgwebview.o
   if ($LASTEXITCODE -ne 0) { throw "kgwebview.cpp compile failed (exit $LASTEXITCODE)" }
 
-  zig c++ -target x86_64-windows-gnu -O2 -municode -o $stagePath kwifi.o autostart.o devid.o server.o kgwebview.o campus.o `
+  zig c++ -target x86_64-windows-gnu -O2 -municode -o $stagePath kwifi.o autostart.o devid.o server.o kgwebview.o campus.o updates.o -lcrypt32 `
     -lws2_32 -lshell32 -luser32 -lgdi32 -lole32 -loleaut32 -ladvapi32 -lwinhttp -liphlpapi -lwlanapi -lbcrypt
   if ($LASTEXITCODE -ne 0) { throw "kitewifi link failed (exit $LASTEXITCODE)" }
 

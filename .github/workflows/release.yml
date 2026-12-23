@@ -22,6 +22,7 @@ jobs:
       apk_name: ${{ steps.pack.outputs.asset }}
       apk_size: ${{ steps.pack.outputs.size }}
       apk_sha256: ${{ steps.pack.outputs.sha256 }}
+      apk_signature: ${{ steps.signing.outputs.label }}
 
     steps:
       - uses: actions/checkout@v4
@@ -32,10 +33,34 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: android/netstack/go.mod
+          cache-dependency-path: android/netstack/go.sum
+      - name: Verify network engine
+        run: cd android/netstack && go test ./...
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Configure APK signing
+        id: signing
+        env:
+          KEYSTORE: ${{ secrets.KWIFI_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE" ]; then
+            umask 077
+            printf '%s' "$KEYSTORE" | base64 --decode > "$RUNNER_TEMP/kitewifi.jks"
+            echo "KWIFI_KEYSTORE_PATH=$RUNNER_TEMP/kitewifi.jks" >> "$GITHUB_ENV"
+            echo "label=固定发布签名" >> "$GITHUB_OUTPUT"
+          else
+            echo "label=CI 调试签名" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Test & Build Android Release APK
+        env:
+          KWIFI_KEYSTORE_PASSWORD: ${{ secrets.KWIFI_KEYSTORE_PASSWORD }}
+          KWIFI_KEY_ALIAS: ${{ secrets.KWIFI_KEY_ALIAS }}
+          KWIFI_KEY_PASSWORD: ${{ secrets.KWIFI_KEY_PASSWORD }}
         run: |
           chmod +x android/gradlew
           cd android
@@ -212,6 +237,7 @@ jobs:
           $setupSig = '${{ steps.collect.outputs.setup_signature }}'
           $apkSize = '${{ needs.android.outputs.apk_size }}'
           $apkHash = '${{ needs.android.outputs.apk_sha256 }}'
+          $apkSignature = '${{ needs.android.outputs.apk_signature }}'
 
           $changelogBody = ''
           if (Test-Path CHANGELOG.md) {
@@ -230,7 +256,7 @@ jobs:
             "|---|---|---|---|---|",
             "| Windows 便携版 | ``kitewifi-$v.exe`` | $exeSize 字节 | ``$exeHash`` | $sig |",
             "| Windows 安装版 | ``kitewifi-setup-$v.exe`` | $setupSize 字节 | ``$setupHash`` | $setupSig |",
-            "| Android | ``$apkName`` | $apkSize 字节 | ``$apkHash`` | CI 调试签名 |"
+            "| Android | ``$apkName`` | $apkSize 字节 | ``$apkHash`` | $apkSignature |"
           )
           if ($changelogBody) {
             $lines += ""

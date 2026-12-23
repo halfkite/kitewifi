@@ -32,6 +32,7 @@ android {
         aidl = true
         buildConfig = true
     }
+    sourceSets["main"].jniLibs.srcDir(layout.buildDirectory.dir("traffic/lib"))
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -78,6 +79,46 @@ android {
             )
         }
     }
+}
+
+// The VPN must always ship with a forwarding engine, including local debug builds.
+val stackDir = rootProject.file("netstack")
+val ndkDir = System.getenv("ANDROID_NDK_HOME")?.let { file(it) }
+    ?: rootProject.file("build/android-ndk-r28c").takeIf { it.isDirectory }
+    ?: androidComponents.sdkComponents.sdkDirectory.get().asFile.resolve("ndk/28.2.13676358")
+val host = when {
+    File.separator == "\\" -> "windows-x86_64"
+    System.getProperty("os.name").startsWith("Mac") -> "darwin-x86_64"
+    else -> "linux-x86_64"
+}
+val clang = ndkDir.resolve("toolchains/llvm/prebuilt/$host/bin/" +
+    if (host.startsWith("windows")) "clang.exe" else "clang")
+val goTool = System.getenv("GOROOT")?.let { File(it,"bin/go" + if (host.startsWith("windows")) ".exe" else "").absolutePath }
+    ?: "go"
+mapOf(
+    "arm64-v8a" to ("arm64" to "aarch64-linux-android"),
+    "armeabi-v7a" to ("arm" to "armv7a-linux-androideabi"),
+    "x86_64" to ("amd64" to "x86_64-linux-android"),
+    "x86" to ("386" to "i686-linux-android")
+).forEach { (abi, spec) ->
+    val library = layout.buildDirectory.file("traffic/lib/$abi/libkwtraffic.so")
+    val compileTraffic = tasks.register<Exec>("buildTraffic" + abi.replace("-", "")) {
+        inputs.files(fileTree(stackDir) { exclude("*_test.go") })
+        outputs.file(library)
+        workingDir(stackDir)
+        environment("GOOS", "android")
+        environment("GOARCH", spec.first)
+        environment("CGO_ENABLED", "1")
+        environment("CC", "\"${clang.absolutePath}\" --target=${spec.second}29")
+        if (spec.first == "arm") environment("GOARM", "7")
+        commandLine(goTool, "build", "-mod=readonly", "-trimpath", "-buildmode=c-shared",
+            "-ldflags=-s -w -extldflags=-Wl,-z,max-page-size=16384", "-o", library.get().asFile.absolutePath, ".")
+        doFirst {
+            check(clang.isFile) { "Install Android NDK r28c or set ANDROID_NDK_HOME" }
+            library.get().asFile.parentFile.mkdirs()
+        }
+    }
+    tasks.named("preBuild").configure { dependsOn(compileTraffic) }
 }
 
 // Check the packaged manifest after merging, shrinking and resolving applicationId.

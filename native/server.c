@@ -120,6 +120,9 @@ static void sb_json_str(sb *b, const char *s)
 }
 
 #include "json_scan.h"
+#include "app_rules.h"
+static AppPolicy apps;
+static wchar_t appFile[MAX_PATH*2];
 static double j_get_num(const char *obj, const char *key, double dflt)
 {
     const char *v = j_find(obj, key, NULL);
@@ -769,15 +772,28 @@ static void helper_write_conf(const char *psData)
     LeaveCriticalSection(&S.cs);
 }
 
-static int helper_alive(void)
+static int helper_alive_locked(void)
 {
-    if (g_helper) return 1;
+    if (g_helper) {
+        if (WaitForSingleObject(g_helper,0)==WAIT_TIMEOUT) return 1;
+        CloseHandle(g_helper);
+        g_helper=NULL;
+        g_helperPid=0;
+    }
     if (g_helperPid) {
         HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, g_helperPid);
         if (h) { CloseHandle(h); return 1; }
         g_helperPid = 0;
     }
     return 0;
+}
+
+static int helper_alive(void)
+{
+    EnterCriticalSection(&S.cs);
+    int alive=helper_alive_locked();
+    LeaveCriticalSection(&S.cs);
+    return alive;
 }
 
 /* A previous run, a crash or a double start can leave ttlfix.exe behind. It is
@@ -817,7 +833,7 @@ static void helper_kill_strays(void)
     CloseHandle(snap);
 }
 
-static void helper_start(void)
+static void helper_start_locked(void)
 {
     if (helper_alive()) return;
 
@@ -834,7 +850,7 @@ static void helper_start(void)
     if (GetFileAttributesW(exe) == INVALID_FILE_ATTRIBUTES) return;
 
     wchar_t cmd[MAX_PATH * 6];
-    _snwprintf(cmd, MAX_PATH * 6, L"\"%s\" --config \"%s\" --stats \"%s\"", exe, conf, stats);
+    _snwprintf(cmd, MAX_PATH * 6, L"\"%s\" --config \"%s\" --stats \"%s\" --parent %lu", exe, conf, stats,GetCurrentProcessId());
 
     STARTUPINFOW si;
     PROCESS_INFORMATION pi;
@@ -868,12 +884,22 @@ static void helper_start(void)
     }
 }
 
+static void helper_start(void)
+{
+    EnterCriticalSection(&S.cs);
+    if (!S.quit) helper_start_locked();
+    LeaveCriticalSection(&S.cs);
+}
+
 static void helper_stop(void)
 {
+    EnterCriticalSection(&S.cs);
     if (g_helper) {
         TerminateProcess(g_helper, 0);
+        WaitForSingleObject(g_helper,1000);
         CloseHandle(g_helper);
         g_helper = NULL;
+        g_helperPid = 0;
     }
     if (g_helperPid) {
         HANDLE h = OpenProcess(PROCESS_TERMINATE, FALSE, g_helperPid);
@@ -883,6 +909,7 @@ static void helper_stop(void)
         }
         g_helperPid = 0;
     }
+    LeaveCriticalSection(&S.cs);
 }
 
 /* the data plane enforces blocking, shaping and priority; TTL rewriting is only
@@ -898,7 +925,7 @@ static int any_rules(void)
 
 static int dataplane_needed(void)
 {
-    return (S.cfg.st_ttl || any_rules()) ? 1 : 0;
+    return (apps.enabled || S.cfg.st_ttl || any_rules()) ? 1 : 0;
 }
 static void helper_read_stats(void)
 {
@@ -1322,7 +1349,12 @@ static void http_send(SOCKET s, int code, const char *type, const void *body, si
                       "Cache-Control: no-store\r\nConnection: close\r\n\r\n",
                       code, reason, type, (int)len);
     send(s, head, n, 0);
-    if (len) send(s, (const char *)body, (int)len, 0);
+    while (len) {
+        int sent=send(s,(const char *)body,(int)len,0);
+        if (sent<=0) break;
+        body=(const char*)body+sent;
+        len-=sent;
+    }
 }
 
 static void http_json(SOCKET s, int code, const char *json)
@@ -1330,6 +1362,7 @@ static void http_json(SOCKET s, int code, const char *json)
     http_send(s, code, "application/json; charset=utf-8", json, json ? strlen(json) : 0);
 }
 
+#include "app_api.h"
 /* forward */
 static void build_status(sb *b);
 
@@ -1579,7 +1612,7 @@ static void api_hotspot(SOCKET s, const char *body)
     if (!strcmp(action, "stop")) {
         _snprintf(args, sizeof(args), "-Action stop");
         ps_passthrough(s, args, 0, 90000);
-        if (S.cfg.st_ttl) helper_stop();
+        if (S.cfg.st_ttl && !apps.enabled) helper_stop();
         log_add(0, "热点已关闭");
         return;
     }
@@ -1991,6 +2024,21 @@ static void handle_request(SOCKET s)
         http_json(s, 200, out);
         return;
     }
+    if (!strcmp(path,"/api/apps") || !strcmp(path,"/api/app-icon") || !strcmp(path,"/api/updates")) {
+        if (!isPost || !local_tool_request(buf,hdrEnd) || contentLen<=0 ||
+            contentLen>=(int)sizeof(body) || have!=contentLen || body[0]!='{') {
+            http_json(s,400,"{\"error\":\"请通过本机 kitewifi 界面操作\"}");
+            return;
+        }
+        if (!strcmp(path,"/api/updates")) {
+            extern char* kwifi_updates(const wchar_t*,const char*);
+            char *reply=kwifi_updates(g_dataDir,body);
+            http_json(s,200,reply);
+            free(reply);
+        } else if (!strcmp(path,"/api/app-icon")) api_app_icon(s,body);
+        else api_apps(s,body);
+        return;
+    }
     if (!strcmp(path, "/api/status")) { api_status(s); return; }
     if (!strcmp(path, "/api/events")) { api_events(s); return; }
     if (!strcmp(path, "/api/config")) { api_config(s, isPost ? body : NULL); return; }
@@ -2048,7 +2096,7 @@ static void handle_request(SOCKET s)
     if (!strcmp(path, "/api/hotspot/restart")) {
         job_t *j = ps_run("-Action stop", 0, 90000);
         ps_free(j);
-        helper_stop();
+        if (!apps.enabled) helper_stop();
         Sleep(1500);
         char args[512];
         _snprintf(args, sizeof(args), "-Action start -Ssid \"%s\" -Password \"%s\" -Band \"%s\" -OfflineHotspot %s",
@@ -2283,6 +2331,9 @@ void srv_start(HINSTANCE inst, const wchar_t *exeDir, const wchar_t *dataDir, in
 
     cfg_load();
     dev_load();
+    swprintf(appFile,MAX_PATH*2,L"%ls\\applications.json",g_dataDir);
+    if (!app_load(appFile,&apps)) memset(&apps,0,sizeof apps);
+    profile_load();
     devid_init();
 
     /* net.ps1, tools.ps1 and the data plane live next to the state */
@@ -2296,6 +2347,10 @@ void srv_start(HINSTANCE inst, const wchar_t *exeDir, const wchar_t *dataDir, in
     write_beside_data(L"WinDivert64.sys", res_windivert_sys, res_windivert_sys_len);
     write_beside_data(L"WinDivert-LICENSE.txt", res_windivert_lic, res_windivert_lic_len);
 
+    if (apps.enabled && kwifi_is_admin()) {
+        helper_write_conf("{}");
+        helper_start();
+    }
     log_add(0, "kitewifi 控制台已启动: http://127.0.0.1:%d", g_port);
 
     WSADATA wsa;

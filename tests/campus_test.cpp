@@ -1,7 +1,19 @@
 // Offline integration test. No real network, user credentials or hotspot changes.
 // zig c++ -std=c++17 tests/campus_test.cpp -o builds/campus-test.exe -lwinhttp -lws2_32 -lole32 -ladvapi32 -lbcrypt
 #define KWIFI_CAMPUS_TEST
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#include <shellapi.h>
+#include <string>
+static std::wstring browserUrl;
+static HINSTANCE fakeBrowser(HWND,LPCWSTR,LPCWSTR url,LPCWSTR,LPCWSTR,int) {
+    browserUrl=url;
+    return (HINSTANCE)33;
+}
+#define ShellExecuteW fakeBrowser
 #include "../native/campus.cpp"
+#undef ShellExecuteW
 #include <atomic>
 #include <cassert>
 
@@ -91,18 +103,18 @@ int main() {
         assert(field(utf8(reply),"error").empty());
     };
     command("login");
+    assert(browserUrl==L"http://school.test/");
     Sleep(300);
     assert(attempts==2 && starts==1);
     connected=false; rejectLogin=true;
-    command("login");
+    { Lock lock(s.mutex); ++s.revision; SetEvent(s.wake); }
     until("已暂停重试");
     assert(attempts==3 && starts==1);
     command("test");
     until("测试未提交账号");
     assert(attempts==3);
     changed=true;
-    { Lock lock(s.mutex); s.profiles[1].ssid="Campus"; }
-    command("login");
+    { Lock lock(s.mutex); s.profiles[1].ssid="Campus"; ++s.revision; SetEvent(s.wake); }
     until("未匹配");
     assert(attempts==3 && starts==1);
     puts("PASS offline portal, profile persistence, retry interval, hotspot gate, duplicate suppression, password pause, test and SSID switch");
